@@ -14,13 +14,6 @@ type DefenseAccount = {
   password: string;
 };
 
-export function demoModeEnabled(requestUrl?: URL) {
-  return process.env.NODE_ENV === "development" &&
-    !process.env.VERCEL &&
-    process.env.DEMO_MODE === "true" &&
-    Boolean(requestUrl && ["localhost", "127.0.0.1", "[::1]"].includes(requestUrl.hostname));
-}
-
 export function defenseAccounts(requestUrl: URL): DefenseAccount[] {
   if (
     process.env.NODE_ENV !== "development" ||

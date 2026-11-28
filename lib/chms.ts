@@ -1,7 +1,7 @@
 import { promisify } from "node:util";
 import { randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
-import { defenseAccounts, demoModeEnabled } from "./defense";
+import { defenseAccounts } from "./defense";
 import { authClient, database } from "./supabase";
 
 export class RequestError extends Error {
@@ -48,7 +48,7 @@ export function result<T>({
   return data;
 }
 
-async function demoIdentity() {
+async function demoIdentity(requestUrl?: URL) {
   const jar = await cookies();
   const email = jar.get("demo_email")?.value;
   if (!email) throw new RequestError("Please sign in.", 401);
@@ -132,8 +132,8 @@ export async function identity(
   existingAuth?: Awaited<ReturnType<typeof authClient>>,
   requestUrl?: URL,
 ) {
-  if (demoModeEnabled(requestUrl)) {
-    return await demoIdentity();
+  if (process.env.DEMO_MODE === "true") {
+    return await demoIdentity(requestUrl);
   }
   const auth = existingAuth ?? (await authClient());
   const { data: user, error } = await auth.auth.getUser();
@@ -297,6 +297,7 @@ async function pinHash(pin: string, salt: string) {
 }
 
 export async function unlock(user: Identity, pin: string) {
+  if (process.env.DEMO_MODE === "true") return;
   if (!/^\d{6}$/.test(pin)) throw new RequestError("Enter a six-digit PIN.");
   const { db, id, credential } = user;
   const now = new Date();

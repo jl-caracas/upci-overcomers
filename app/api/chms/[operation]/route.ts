@@ -9,7 +9,7 @@ import {
 } from "@/lib/chms";
 import { portalAction, uuid } from "@/lib/portal-action";
 import { portalData, receiptBucket, siteKeys } from "@/lib/portal-data";
-import { defenseAccounts, defenseOptions, demoModeEnabled } from "@/lib/defense";
+import { defenseAccounts, defenseOptions } from "@/lib/defense";
 import { authClient, database } from "@/lib/supabase";
 
 const privateHeaders = {
@@ -48,8 +48,6 @@ function authServiceError(
 export async function GET(request: NextRequest, context: Context) {
   const { operation } = await context.params;
   try {
-    if (operation === "login-options")
-      return json({ demoMode: demoModeEnabled(request.nextUrl) });
     if (operation === "defense-accounts")
       return json(defenseOptions(request.nextUrl));
     if (operation === "public") {
@@ -126,9 +124,7 @@ export async function GET(request: NextRequest, context: Context) {
 export async function POST(request: NextRequest, context: Context) {
   const { operation } = await context.params;
   try {
-    const demoMode = demoModeEnabled(request.nextUrl);
-    if (operation === "demo-login") {
-      if (!demoMode) throw new RequestError("Operation not found.", 404);
+    if (process.env.DEMO_MODE === "true" && operation === "demo-login") {
       const jar = await cookies();
       const input = await request.formData();
       const email = String(input.get("email") || "").trim().toLowerCase();
@@ -152,7 +148,7 @@ export async function POST(request: NextRequest, context: Context) {
       });
       return json({ ok: true });
     }
-    if (demoMode) {
+    if (process.env.DEMO_MODE === "true") {
       if (operation === "send-code" || operation === "verify-code")
         return json({ ok: true });
       if (operation === "sign-out") {
@@ -264,9 +260,9 @@ export async function POST(request: NextRequest, context: Context) {
       return json({ ok: true });
     }
     const user = await identity(undefined, request.nextUrl);
-    if (!demoMode && !user.auth)
+    if (process.env.DEMO_MODE !== "true" && !user.auth)
       throw new RequestError("Authentication session unavailable.", 401);
-    if (demoMode && (operation === "mfa-start" || operation === "mfa-verify"))
+    if (process.env.DEMO_MODE === "true" && (operation === "mfa-start" || operation === "mfa-verify"))
       return json({ ok: true });
     if (operation === "unlock") {
       await unlock(user, String(input.get("pin") || ""));
