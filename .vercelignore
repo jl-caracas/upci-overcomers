@@ -1,0 +1,8 @@
+.env*
+.vercel/
+Overcomers_Supabase_Defense_Mode/
+Overcomers_Supabase_Defense_Mode.zip
+DEFENSE_MODE.md
+overcomer assets/
+supabase/
+public/giving-ocr/

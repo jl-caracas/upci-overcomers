@@ -1,0 +1,406 @@
+@import url("https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400..700;1,6..72,400..700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap");
+
+.site {
+  --surface: #f8f9ff;
+  --surface-low: #eff4ff;
+  --surface-raised: #e5eeff;
+  --surface-blue: #d3e4fe;
+  --ink: #0b1c30;
+  --muted: #4a4455;
+  --primary: #630ed4;
+  --purple: #7c3aed;
+  --lavender: #eaddff;
+  --lavender-bright: #d2bbff;
+  --dark: #0d0d11;
+  --serif: "Newsreader", Georgia, serif;
+  --small-shadow: 0 1px 3px rgb(13 13 17 / 10%);
+  --large-shadow: 0 25px 50px -12px rgb(13 13 17 / 25%);
+  min-height: 100vh;
+  background: var(--surface);
+  color: var(--ink);
+  font: 400 1rem / 1.625 "Plus Jakarta Sans", system-ui, sans-serif;
+}
+
+.site :is(h1, h2, h3, h4, p, blockquote, ul, ol) { margin: 0; }
+.site :is(ul, ol) { list-style: none; padding: 0; }
+.site section, .reelColumn { scroll-margin-top: 5rem; }
+
+.site h1, .site h2 {
+  font: 400 2.5rem / 1.2 var(--serif);
+  letter-spacing: -.015em;
+}
+
+.site h3, .site h4 {
+  font-size: 1.25rem;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -.005em;
+}
+
+.container {
+  width: 100%;
+  max-width: 80rem;
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 3vw, 2rem);
+}
+
+.site .eyebrow {
+  color: var(--primary);
+  font: 700 .6875rem / 1.3 "Plus Jakarta Sans", system-ui, sans-serif;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+
+.icon {
+  display: block;
+  flex-shrink: 0;
+  width: 1em;
+  height: 1em;
+  font-size: 1.5rem;
+}
+
+.header {
+  position: sticky;
+  z-index: 20;
+  top: 0;
+  background: rgb(248 249 255 / 85%);
+  backdrop-filter: blur(24px);
+  box-shadow: 0 12px 32px -4px rgb(13 13 17 / 5%), 0 4px 12px -2px rgb(124 58 237 / 4%);
+}
+
+.headerInner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  max-width: 80rem;
+  min-height: 5rem;
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 3vw, 1.5rem);
+}
+
+.brand, .headerActions, .portalLink {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.brand {
+  font-size: 1.25rem;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -.025em;
+}
+
+.brand img { flex-shrink: 0; object-fit: contain; }
+.nav, .navOpen { display: flex; align-items: center; gap: 1.75rem; }
+.nav a, .navOpen a, .portalLabel { color: var(--muted); font-size: .875rem; font-weight: 600; }
+.nav a:first-child, .navOpen a:first-child, .site a:hover { color: var(--primary); }
+.portalLabel { padding: .5rem 1rem; border-radius: .5rem; }
+.portalLink:hover .portalLabel { background: var(--surface-raised); }
+
+.profile, .menuButton {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+}
+
+.profile { color: white; background: var(--primary); }
+.profile .icon { font-size: 1.125rem; }
+.menuButton { display: none; color: var(--ink); background: var(--surface-raised); }
+
+.heroSection { padding-block: 2.5rem; }
+.hero, .giving {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 1.5rem;
+  background: var(--dark);
+  color: white;
+  box-shadow: var(--large-shadow);
+}
+
+.hero::before, .giving::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: radial-gradient(circle at top right, rgb(124 58 237 / 24%), transparent 28%),
+    radial-gradient(circle at bottom left, rgb(118 69 224 / 14%), transparent 25%);
+  content: "";
+}
+
+.heroImage { position: absolute; z-index: -2; inset: 0; }
+.heroImage img { object-fit: cover; opacity: .75; }
+.heroImage::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, var(--dark), rgb(13 13 17 / 45%) 58%, rgb(13 13 17 / 58%));
+  content: "";
+}
+
+.rings {
+  position: absolute;
+  z-index: -1;
+  display: grid;
+  place-items: center;
+  top: 50%;
+  right: 0;
+  width: 33.75rem;
+  aspect-ratio: 1;
+  transform: translate(25%, -50%);
+}
+
+.rings, .rings div { border: 1px solid rgb(210 187 255 / 15%); border-radius: 50%; }
+.rings > div { display: grid; place-items: center; width: 75%; aspect-ratio: 1; }
+.rings > div > div { width: 50%; aspect-ratio: 1; }
+
+.star {
+  position: absolute;
+  z-index: -1;
+  top: 4rem;
+  right: 8rem;
+  width: 2.5rem;
+  color: var(--lavender-bright);
+  filter: drop-shadow(0 0 15px rgb(208 188 255 / 70%));
+}
+
+.heroInner {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 36.25rem;
+  padding: 5rem clamp(1.5rem, 5vw, 4rem) 3rem;
+}
+
+.site .welcomeBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .375rem .75rem;
+  margin-bottom: 1.5rem;
+  border-radius: 6rem;
+  background: rgb(255 255 255 / 10%);
+  color: var(--lavender);
+  backdrop-filter: blur(12px);
+}
+
+.welcomeBadge::before, .reelLabel::before {
+  width: .5rem;
+  height: .5rem;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #a777ff;
+  content: "";
+}
+
+.site .hero h1 { margin-bottom: 1.5rem; font-size: clamp(2.375rem, 6vw, 3.5rem); letter-spacing: -.02em; }
+.hero h1 em { color: var(--lavender-bright); text-shadow: 0 0 24px rgb(210 187 255 / 40%); }
+.site .heroCopy { max-width: 42rem; margin-bottom: 2rem; }
+.heroCopy, .givingCopy > p:last-child { color: var(--surface-blue); font-size: 1.125rem; line-height: 1.67; }
+.heroActions { display: flex; flex-wrap: wrap; gap: 1rem; padding-top: .5rem; }
+
+.primaryAction, .watchAction {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .875rem 1.5rem;
+  border-radius: 6rem;
+  font-size: .875rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+
+.primaryAction { background: white; color: var(--ink); }
+.watchAction { background: rgb(255 255 255 / 10%); }
+.hero .watchAction:hover { background: rgb(255 255 255 / 20%); color: white; }
+.primaryAction .icon, .watchAction .icon { font-size: 1.125rem; }
+.watchAction .icon { color: var(--lavender-bright); }
+
+.serviceStrip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem;
+  margin-top: 3rem;
+  padding-top: 2rem;
+  border-top: 1px solid rgb(255 255 255 / 10%);
+}
+
+.serviceStrip > div { display: flex; align-items: center; gap: .75rem; font-size: 1.25rem; font-weight: 600; line-height: 1.4; }
+.serviceStrip > div:last-child { grid-column: 3; }
+.serviceStrip .eyebrow { color: var(--surface-blue); }
+.serviceIcon { display: grid; place-items: center; flex-shrink: 0; width: 2.5rem; height: 2.5rem; border-radius: .75rem; color: var(--lavender-bright); background: rgb(255 255 255 / 10%); }
+
+.welcomeSection { padding-block: 6.5rem 3rem; }
+.welcomeGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 3rem; margin-bottom: 4rem; }
+.welcomeCopy, .givingCopy { display: flex; flex-direction: column; gap: 1rem; }
+.welcomeCopy > p:last-of-type { color: var(--muted); font-size: 1.125rem; line-height: 1.67; }
+.years { padding-top: .5rem; }
+.years strong { display: block; color: var(--primary); font: 700 2.375rem / 1.16 var(--serif); }
+.years p { color: var(--muted); font-size: .875rem; }
+.reelColumn { position: relative; }
+.reel { position: relative; width: 100%; max-width: 28rem; aspect-ratio: 3 / 4; margin-inline: auto; overflow: hidden; border-radius: 1.5rem; background: var(--dark); box-shadow: var(--large-shadow); }
+.reel video { display: block; width: 100%; height: 100%; object-fit: contain; }
+.reelLabel {
+  position: absolute;
+  top: 1rem;
+  left: 1rem;
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  padding: .375rem .75rem;
+  border: 1px solid rgb(210 187 255 / 20%);
+  border-radius: 6rem;
+  background: rgb(13 13 17 / 70%);
+  color: white;
+  font-size: .6875rem;
+  font-weight: 700;
+  pointer-events: none;
+}
+.reelLabel::before { background: #10b981; }
+
+.site .scripture {
+  position: absolute;
+  bottom: -1.5rem;
+  left: -1.5rem;
+  max-width: 20rem;
+  padding: 1.5rem;
+  border-radius: 1rem;
+  background: white;
+  box-shadow: 0 20px 25px -5px rgb(13 13 17 / 10%);
+  pointer-events: none;
+}
+.scripture p { color: var(--primary); font: italic 1.375rem / 1.375 var(--serif); }
+.scripture cite { display: block; margin-top: .5rem; color: var(--muted); font-size: .6875rem; font-style: normal; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.reel:is(:hover, :focus-within) + .scripture { opacity: 0; }
+
+.pillars, .ministryGrid, .fourColumns { display: grid; gap: 2rem; }
+.pillars, .ministryGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.fourColumns { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.5rem; }
+
+.pillar, .pastor, .leader, .ministry, .step, .quickGive {
+  background: white;
+  border-radius: 1rem;
+  box-shadow: var(--small-shadow);
+}
+.pillar, .leader, .ministry, .step { transition: box-shadow .2s; }
+.pillar:hover, .leader:hover, .ministry:hover, .step:hover { box-shadow: 0 4px 8px rgb(13 13 17 / 10%); }
+.pillar { display: flex; flex-direction: column; gap: 1rem; padding: 2rem; }
+.pillar p, .sectionHeading > p:last-child, .pastor > p:last-child { color: var(--muted); }
+.pillarIcon, .groupIcon, .stepNumber { display: grid; place-items: center; flex-shrink: 0; background: var(--lavender); color: var(--primary); }
+.pillarIcon { width: 3rem; height: 3rem; border-radius: .75rem; }
+.pillarIcon .icon { font-size: 1.75rem; }
+
+.section { padding-block: 4rem; }
+.tallSection { padding-block: 6rem; }
+.site .sectionHeading { max-width: 42rem; margin: 0 auto 3.5rem; text-align: center; }
+.sectionHeading h2 { margin-block: .5rem 1rem; }
+
+.pastor, .leader { display: flex; flex-direction: column; align-items: center; border: 1px solid var(--surface-raised); text-align: center; }
+.pastor { max-width: 42rem; margin: 0 auto 4rem; padding: 3rem; border-radius: 1.5rem; }
+.pastor h3 { margin-bottom: .5rem; font: 500 1.75rem / 1.28 var(--serif); }
+.pastor > p:last-child { max-width: 32rem; }
+.portrait { position: relative; overflow: hidden; width: 8rem; aspect-ratio: 1; margin-bottom: 1rem; border: 2px solid rgb(99 14 212 / 20%); border-radius: 50%; box-shadow: 0 4px 8px rgb(13 13 17 / 12%); }
+.portrait img { object-fit: cover; object-position: center 20%; }
+.pastor .portrait { width: 11rem; margin-bottom: 1.25rem; border-width: 4px; }
+.site .badge { display: inline-flex; width: fit-content; border-radius: 6rem; padding: .125rem .625rem; background: var(--lavender); color: var(--primary); font-size: .6875rem; line-height: 1.3; letter-spacing: .06em; font-weight: 700; }
+.site .pastor .badge { margin-bottom: .5rem; padding: .25rem .875rem; text-transform: uppercase; }
+.leaderGroup + .leaderGroup { margin-top: 4rem; }
+.groupHeading { display: flex; align-items: center; gap: .75rem; margin-bottom: 2rem; }
+.groupIcon { width: 2rem; height: 2rem; border-radius: .5rem; }
+.groupIcon .icon { font-size: 1.25rem; }
+.leader { padding: 1.5rem; }
+.site .leader .badge { margin-bottom: .5rem; }
+.leader h4 { margin-bottom: .25rem; }
+.groupHeading p, .leader > p:last-child, .ministryCopy p, .step p, .gcash, .footer { color: var(--muted); font-size: .875rem; line-height: 1.57; }
+
+.ministry { overflow: hidden; }
+.ministryPhoto { position: relative; height: 12rem; overflow: hidden; }
+.ministryPhoto img { object-fit: cover; transition: transform .3s; }
+.ministry:hover img { transform: scale(1.05); }
+.site .ministryPhoto .badge { position: absolute; top: 1rem; right: 1rem; background: rgb(255 255 255 / 90%); padding: .25rem .75rem; }
+.ministryCopy { padding: 1.5rem; }
+.ministryCopy h3, .step h3 { margin-bottom: .5rem; }
+
+.step { display: flex; flex-direction: column; align-items: flex-start; padding: 1.5rem; }
+.stepNumber { width: 2.5rem; height: 2.5rem; margin-bottom: 1rem; border-radius: 50%; font-weight: 700; }
+.step a { display: inline-flex; align-items: center; gap: .25rem; margin-top: auto; padding-top: 1.5rem; color: var(--primary); font-size: .875rem; font-weight: 600; }
+.step a:hover { text-decoration: underline; }
+.step a .icon { font-size: 1rem; }
+
+.givingSection { padding-bottom: 5rem; }
+.giving { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 2.5rem; padding: 3.5rem; }
+.giving::before { background: radial-gradient(circle at bottom right, rgb(99 14 212 / 35%), transparent 45%); }
+.giving .eyebrow { color: var(--lavender); }
+.quickGive { padding: 2rem; color: var(--ink); }
+.quickGiveHeading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+.site .quickGiveHeading .badge { padding: .25rem .75rem; background: var(--surface-raised); color: var(--ink); }
+.presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; margin-bottom: 1.5rem; }
+.presets button { padding: .625rem .125rem; border-radius: .5rem; background: var(--surface-raised); color: var(--ink); font-size: .875rem; font-weight: 600; }
+.presets button:hover { background: var(--surface-blue); }
+.presets button[aria-pressed="true"] { background: var(--lavender); color: var(--primary); }
+.giveAction { display: flex; align-items: center; justify-content: center; gap: .5rem; border-radius: .75rem; padding: .875rem; background: var(--purple); color: white; font-size: .875rem; font-weight: 600; text-align: center; }
+.site .giveAction:hover { background: var(--primary); color: white; }
+.giveAction .icon { font-size: 1.125rem; }
+.site .gcash { margin-top: .75rem; text-align: center; }
+
+.footer { padding-block: 3rem 1.75rem; background: var(--surface-low); }
+.footerGrid { display: grid; grid-template-columns: 4fr 3fr 2fr 3fr; gap: 2rem; margin-bottom: 3rem; }
+.footer .brand, .footer strong { color: var(--ink); }
+.footerBrand { display: grid; gap: 1rem; }
+.footerBrand > p:first-of-type { font: italic 1.375rem / 1.55 var(--serif); }
+.site .footer h2 { margin-bottom: .5rem; }
+.footerDetail { display: flex; align-items: flex-start; gap: .25rem; margin-bottom: .5rem; }
+.footerDetail .icon { color: var(--primary); font-size: 1.125rem; }
+.footer li + li { margin-top: .25rem; }
+.mediaLink { display: inline-flex; align-items: center; gap: .25rem; margin-top: .75rem; padding: .25rem 1rem; border-radius: 6rem; background: var(--surface-raised); color: var(--ink); font-size: .75rem; font-weight: 600; }
+.mediaLink .icon, .footerBottom .icon { font-size: 1rem; }
+.footerBottom { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; padding-top: 1rem; font-size: .75rem; font-weight: 600; }
+.footerBottom a { display: inline-flex; align-items: center; gap: .25rem; }
+
+@media (max-width: 1279px) {
+  .nav { display: none; }
+  .navOpen { position: absolute; inset: 100% 0 auto; display: grid; gap: 0; padding: .75rem clamp(1rem, 3vw, 1.5rem); background: var(--surface); box-shadow: var(--small-shadow); }
+  .navOpen a { padding: .625rem 0; }
+  .menuButton { display: grid; }
+}
+
+@media (max-width: 1023px) {
+  .welcomeGrid, .giving { grid-template-columns: minmax(0, 1fr); }
+  .reelColumn { width: min(100%, 28rem); margin-inline: auto; }
+  .ministryGrid, .fourColumns, .footerGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .serviceStrip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .serviceStrip > div:last-child { grid-column: auto; }
+}
+
+@media (max-width: 767px) {
+  .pillars { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+  .ministryGrid { grid-template-columns: minmax(0, 1fr); }
+  .rings { display: none; }
+  .star { right: 3rem; }
+  .portrait { width: 7rem; }
+  .pastor .portrait { width: 9rem; }
+}
+
+@media (max-width: 639px) {
+  .site h2 { font-size: 1.875rem; }
+  .site .footer h2 { font-size: .6875rem; }
+  .headerInner .brand { font-size: 1rem; }
+  .portalLabel { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  .heroSection { padding-block: 1.5rem; }
+  .heroInner { min-height: auto; padding-block: 3rem; }
+  .star, .site .scripture { display: none; }
+  .serviceStrip, .fourColumns, .footerGrid { grid-template-columns: minmax(0, 1fr); }
+  .welcomeSection { padding-block: 4rem 3rem; }
+  .tallSection { padding-block: 4rem; }
+  .pastor, .giving { padding: 2rem; }
+  .quickGive { padding: 1.25rem; }
+  .footerBottom { flex-direction: column; }
+}
+
+@media (max-width: 390px) {
+  .giving { padding: 1.5rem; }
+  .presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
