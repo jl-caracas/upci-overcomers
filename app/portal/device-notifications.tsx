@@ -4,8 +4,23 @@ import { useEffect, useState } from "react";
 import { notificationWorker } from "../pwa";
 import { api } from "./ui";
 
+type Delivery = "accepted" | "expired" | "failed";
+const appleMobile = () => /iPhone|iPod|iPad/.test(navigator.userAgent) ||
+  (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const installed = () => window.matchMedia("(display-mode: standalone)").matches ||
+  (navigator as Navigator & { standalone?: boolean }).standalone === true;
+const windowPushManager = () => (window as Window & { pushManager?: PushManager }).pushManager;
+
 function supported() {
-  return "Notification" in window && "serviceWorker" in navigator && "PushManager" in window;
+  return "Notification" in window &&
+    (Boolean(windowPushManager()) || ("serviceWorker" in navigator && "PushManager" in window));
+}
+
+function applicationKey(publicKey: string) {
+  const base64 = publicKey.replaceAll("-", "+").replaceAll("_", "/");
+  const decoded = atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="));
+  if (decoded.length !== 65) throw new Error("Phone push setup is unavailable.");
+  return Uint8Array.from(decoded, (byte) => byte.charCodeAt(0));
 }
 
 function endpointBody(subscription: PushSubscription) {
@@ -18,8 +33,8 @@ function endpointBody(subscription: PushSubscription) {
 
 export async function disableDeviceNotifications() {
   if (!supported()) return;
-  const registration = await navigator.serviceWorker.getRegistration();
-  const subscription = await registration?.pushManager.getSubscription();
+  const manager = windowPushManager() ?? (await navigator.serviceWorker.getRegistration())?.pushManager;
+  const subscription = await manager?.getSubscription();
   if (!subscription) return;
   try {
     await api("disable-device-notifications", endpointBody(subscription), AbortSignal.timeout(4000));
@@ -29,7 +44,7 @@ export async function disableDeviceNotifications() {
 }
 
 export function DeviceNotifications() {
-  const [ready, setReady] = useState<{ worker: ServiceWorkerRegistration; publicKey: string }>();
+  const [ready, setReady] = useState<{ manager: PushManager; key: Uint8Array<ArrayBuffer> }>();
   const [enabled, setEnabled] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -37,53 +52,77 @@ export function DeviceNotifications() {
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
+      if (appleMobile() && !installed()) {
+        setMessage("On iPhone or iPad, add Overcomers to your Home Screen in Safari. Open it from the Home Screen to enable phone alerts.");
+        return;
+      }
       if (!supported()) {
-        setMessage("For device alerts, use a supported browser or install the app on your iPhone or iPad.");
+        setMessage("This browser does not support phone push notifications.");
         return;
       }
       try {
-        const [worker, { publicKey }] = await Promise.all([
-          notificationWorker(),
+        const native = windowPushManager();
+        const [manager, { publicKey }] = await Promise.all([
+          native ?? notificationWorker().then((worker) => worker.pushManager),
           api<{ publicKey: string }>("push-settings", undefined, controller.signal),
         ]);
-        const subscription = await worker.pushManager.getSubscription();
+        const subscription = await manager.getSubscription();
+        const saved = subscription
+          ? await api<{ enabled: boolean }>("device-notification-status", endpointBody(subscription), controller.signal)
+          : null;
         if (controller.signal.aborted) return;
-        setEnabled(Boolean(subscription));
-        setReady({ worker, publicKey });
+        setEnabled(saved?.enabled ?? false);
+        setReady({ manager, key: applicationKey(publicKey) });
       } catch {
-        if (!controller.signal.aborted) setMessage("Device notifications are currently unavailable.");
+        if (!controller.signal.aborted) setMessage("Phone push setup is currently unavailable. Close and reopen the bell to retry.");
       }
     }
     void Promise.resolve().then(load);
     return () => controller.abort();
   }, []);
 
-  async function toggle() {
+  async function update(action: "enable" | "disable" | "test") {
     if (!ready) return;
     setBusy(true);
     setMessage("");
     try {
-      if (enabled) {
+      if (action === "disable") {
         await disableDeviceNotifications();
         setEnabled(false);
-      } else {
-        const subscription = await ready.worker.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: ready.publicKey,
-        });
-        try {
-          await api("enable-device-notifications", endpointBody(subscription));
-        } catch (error) {
-          await subscription.unsubscribe();
-          throw error;
-        }
-        setEnabled(true);
+        return;
       }
+      const subscription = action === "enable"
+        ? await ready.manager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: ready.key,
+        })
+        : await ready.manager.getSubscription();
+      if (!subscription) {
+        setEnabled(false);
+        setMessage("This phone needs to be enabled again.");
+        return;
+      }
+      const { delivery } = await api<{ delivery: Delivery }>(
+        action === "enable" ? "enable-device-notifications" : "test-device-notification",
+        endpointBody(subscription),
+      );
+      setEnabled(delivery !== "expired");
+      if (delivery === "expired") await subscription.unsubscribe().catch(() => {});
+      setMessage(delivery === "accepted"
+        ? "Test sent. Check this phone’s notifications."
+        : delivery === "expired"
+          ? "This phone’s subscription expired. Enable phone notifications again."
+          : "The push service could not accept the test. Try sending it again.");
     } catch (error) {
-      setEnabled(Boolean(await ready.worker.pushManager.getSubscription().catch(() => null)));
-      setMessage(Notification.permission === "denied"
-        ? "Notifications are blocked. Allow them in your browser’s site settings."
-        : error instanceof Error ? error.message : "Could not update device notifications.");
+      if (action === "disable") setEnabled(Boolean(await ready.manager.getSubscription().catch(() => null)));
+      const brave = (navigator as Navigator & { brave?: { isBrave(): Promise<boolean> } }).brave;
+      if (Notification.permission === "denied") {
+        setMessage("Notifications are blocked. Allow Overcomers notifications in your device or browser settings.");
+      } else if (error instanceof Error && /push service error/i.test(error.message) && await brave?.isBrave().catch(() => false)) {
+        setMessage("Brave requires Use Google services for push messaging in Settings → Privacy and security. Relaunch Brave after enabling it.");
+      } else {
+        setMessage(error instanceof Error ? error.message : "Could not update phone notifications.");
+      }
     } finally {
       setBusy(false);
     }
@@ -91,15 +130,19 @@ export function DeviceNotifications() {
 
   return (
     <div className="notification-panel-status stack-sm">
-      <strong className="card-title">Device notifications</strong>
+      <strong className="card-title">Phone push notifications</strong>
       {ready && (
-        <div>
-          <button className="btn btn-outline btn-sm" type="button" disabled={busy} onClick={toggle}>
-            {busy ? "Please wait…" : enabled ? "Turn off on this device" : "Enable on this device"}
-          </button>
-        </div>
+        <>
+          <p className="card-desc">{enabled ? "Enabled on this device." : "Get alerts on this device even when the portal is closed."}</p>
+          <div className="portal-tabs">
+            <button className="btn btn-outline btn-sm" type="button" disabled={busy} onClick={() => update(enabled ? "disable" : "enable")}>
+              {enabled ? "Turn off" : "Enable on this device"}
+            </button>
+            {enabled && <button className="btn btn-outline btn-sm" type="button" disabled={busy} onClick={() => update("test")}>Send test notification</button>}
+          </div>
+        </>
       )}
-      {message && <p className="card-desc" role="status">{message}</p>}
+      <p className="card-desc" role="status">{busy ? "Contacting the push service…" : message}</p>
     </div>
   );
 }

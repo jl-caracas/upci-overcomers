@@ -1,11 +1,18 @@
 /* global self, clients */
 self.addEventListener("push", (event) => {
+  const text = event.data?.text();
+  let notification;
+  try {
+    notification = JSON.parse(text)?.notification;
+  } catch {
+    // Earlier deployments sent a short string.
+  }
   event.waitUntil(self.registration.showNotification("Overcomers Church", {
-    body: event.data?.text() === "enabled"
-      ? "Device notifications are enabled."
-      : "You have a new update in the member portal.",
+    body: notification?.body ?? (text === "enabled"
+      ? "Phone push notifications are working."
+      : "You have a new update in the member portal."),
     icon: "/overcomers/app-icon-192.png",
-    tag: "overcomers-portal-update",
+    tag: notification?.tag ?? "overcomers-portal-update",
   }));
 });
 

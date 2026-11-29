@@ -1122,6 +1122,7 @@ export default function Portal() {
                   {unreadCount > 0 && <span className="notification-dot" aria-hidden="true" />}
                 </button>
                 <div id={inboxId} className="notification-panel" hidden={!inboxOpen}>
+                  {inboxOpen && <DeviceNotifications />}
                   {inbox && <Notifications data={inbox} refresh={refreshInbox} />}
                   {inboxError ? (
                     <div className="notification-panel-status stack-sm">
@@ -1131,7 +1132,6 @@ export default function Portal() {
                   ) : !inbox && (
                     <p className="notification-panel-status muted" role="status">Loading notifications…</p>
                   )}
-                  {inboxOpen && <DeviceNotifications />}
                 </div>
                 {!inboxOpen && inboxNotice && (
                   <div className="notification-panel inbox-notice">

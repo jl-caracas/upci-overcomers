@@ -3,6 +3,7 @@ import { RequestError, result, type Identity } from "./chms";
 
 type Db = Identity["db"];
 type Device = { endpoint: string; p256dh: string; auth: string };
+type Delivery = "accepted" | "expired" | "failed";
 
 function pushEndpoint(input: unknown) {
   if (typeof input !== "string" || input.length > 2048) throw new RequestError("Invalid push endpoint.");
@@ -41,8 +42,8 @@ export async function deviceNotificationKey(db: Db) {
 
 export async function addPushDevice(user: Identity, data: FormData): Promise<Device> {
   const endpoint = pushEndpoint(data.get("endpoint"));
-  const p256dh = String(data.get("p256dh") ?? "");
-  const auth = String(data.get("auth") ?? "");
+  const p256dh = String(data.get("p256dh") ?? "").replace(/=$/, "");
+  const auth = String(data.get("auth") ?? "").replace(/==$/, "");
   if (!/^[A-Za-z0-9_-]{87}$/.test(p256dh) || !/^[A-Za-z0-9_-]{22}$/.test(auth))
     throw new RequestError("Invalid device notification keys.");
   const device = { endpoint, p256dh, auth };
@@ -52,18 +53,33 @@ export async function addPushDevice(user: Identity, data: FormData): Promise<Dev
   return device;
 }
 
+export async function findPushDevice(user: Identity, input: FormData): Promise<Device | null> {
+  const endpoint = pushEndpoint(input.get("endpoint"));
+  return result(await user.db.from("web_push_devices").select("endpoint,p256dh,auth")
+    .eq("endpoint", endpoint).eq("account_id", user.id).maybeSingle());
+}
+
 export async function removePushDevice(user: Identity, input: FormData) {
   const endpoint = pushEndpoint(input.get("endpoint"));
   result(await user.db.from("web_push_devices").delete().eq("endpoint", endpoint).eq("account_id", user.id));
 }
 
-async function send(db: Db, keys: NonNullable<Awaited<ReturnType<typeof pushKeys>>>, device: Device, test: boolean) {
+async function send(db: Db, keys: NonNullable<Awaited<ReturnType<typeof pushKeys>>>, device: Device, test: boolean): Promise<Delivery> {
   try {
+    const payload = JSON.stringify({
+      web_push: 8030,
+      notification: {
+        title: "Overcomers Church",
+        body: test ? "Phone push notifications are working." : "You have a new update in the member portal.",
+        navigate: "https://upci-overcomers.vercel.app/portal?inbox=1",
+        tag: test ? "overcomers-push-test" : "overcomers-portal-update",
+      },
+    });
     await sendNotification({
       endpoint: pushEndpoint(device.endpoint),
       keys: { p256dh: device.p256dh, auth: device.auth },
-    }, test ? "enabled" : "update", {
-      TTL: 3600,
+    }, payload, {
+      TTL: test ? 300 : 86_400,
       timeout: 5000,
       vapidDetails: {
         subject: "https://upci-overcomers.vercel.app/",
@@ -71,17 +87,21 @@ async function send(db: Db, keys: NonNullable<Awaited<ReturnType<typeof pushKeys
         privateKey: keys.private_key,
       },
     });
+    return "accepted";
   } catch (error) {
     const status = (error as { statusCode?: number }).statusCode;
-    if (status === 404 || status === 410)
+    if (status === 404 || status === 410) {
       await db.from("web_push_devices").delete().eq("endpoint", device.endpoint).eq("auth", device.auth);
-    else console.warn("Device notification delivery failed", status ?? "unknown");
+      return "expired";
+    }
+    console.warn("Device notification delivery failed", status ?? "unknown");
+    return "failed";
   }
 }
 
-export async function sendDeviceWelcome(db: Db, device: Device) {
+export async function sendDeviceTest(db: Db, device: Device): Promise<Delivery> {
   const keys = await pushKeys(db);
-  if (keys) await send(db, keys, device, true);
+  return keys ? send(db, keys, device, true) : "failed";
 }
 
 export async function deliverPendingPushes(db: Db) {

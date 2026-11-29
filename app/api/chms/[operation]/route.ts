@@ -12,7 +12,7 @@ import { portalData, receiptBucket, siteKeys } from "@/lib/portal-data";
 import { defenseAccounts, defenseOptions } from "@/lib/defense";
 import { demoAccounts, demoPassword, localDemoEnabled } from "@/lib/demo-login";
 import { authClient, database, transientAuthClient } from "@/lib/supabase";
-import { addPushDevice, deliverPendingPushes, deviceNotificationKey, removePushDevice, sendDeviceWelcome } from "@/lib/web-push";
+import { addPushDevice, deliverPendingPushes, deviceNotificationKey, findPushDevice, removePushDevice, sendDeviceTest } from "@/lib/web-push";
 
 const privateHeaders = {
   "Cache-Control": "private, no-store",
@@ -314,15 +314,18 @@ export async function POST(request: NextRequest, context: Context) {
     }
     if (!user.unlocked)
       throw new RequestError("Unlock your portal with your PIN.", 423);
-    if (operation === "enable-device-notifications" || operation === "disable-device-notifications") {
+    if (["enable-device-notifications", "disable-device-notifications", "device-notification-status", "test-device-notification"].includes(operation)) {
       requirePermission(user, "notifications.read_self");
-      if (operation === "enable-device-notifications") {
-        const device = await addPushDevice(user, input);
-        after(() => sendDeviceWelcome(user.db, device));
-      } else {
+      if (operation === "disable-device-notifications") {
         await removePushDevice(user, input);
+        return json({ ok: true });
       }
-      return json({ ok: true });
+      const device = operation === "enable-device-notifications"
+        ? await addPushDevice(user, input)
+        : await findPushDevice(user, input);
+      if (operation === "device-notification-status") return json({ enabled: Boolean(device) });
+      const delivery = device ? await sendDeviceTest(user.db, device) : "expired";
+      return json({ delivery });
     }
     await portalAction(user, operation, input);
     if (["record-giving", "upload-receipt", "review-receipt"].includes(operation))
