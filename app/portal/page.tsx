@@ -768,18 +768,22 @@ export default function Portal() {
   const [menu, setMenu] = useState(false);
   const [inbox, setInbox] = useState<NotificationInbox | null>(null);
   const [inboxError, setInboxError] = useState("");
+  const [inboxNotice, setInboxNotice] = useState<NotificationInbox["rows"][number] | null>(null);
   const [inboxOpen, setInboxOpen] = useState(false);
   const [inboxRevision, setInboxRevision] = useState(0);
   const inboxId = useId();
   const inboxRequest = useRef<AbortController>(null);
+  const seenInboxRows = useRef(new Set<string>());
   const inboxDisclosure = useRef<HTMLDivElement>(null);
   const bell = useRef<HTMLButtonElement>(null);
   const canReadNotifications = Boolean(status?.unlocked &&
     status.permissions.includes("notifications.read_self"));
   const resetInbox = useCallback(() => {
     inboxRequest.current?.abort();
+    seenInboxRows.current.clear();
     setInbox(null);
     setInboxError("");
+    setInboxNotice(null);
     setInboxOpen(false);
   }, []);
   const recheck = useCallback(() => {
@@ -823,32 +827,50 @@ export default function Portal() {
     const controller = new AbortController();
     inboxRequest.current = controller;
     let timer: number | undefined;
+    let loading = false;
 
     async function loadInbox() {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || loading || document.visibilityState === "hidden") return;
+      window.clearTimeout(timer);
+      loading = true;
       try {
         const data = await api<NotificationInbox>("notifications", undefined, controller.signal);
         if (controller.signal.aborted) return;
+        const newest = data.rows.find((row) => !row.read_at && !seenInboxRows.current.has(row.id));
+        for (const row of data.rows) seenInboxRows.current.add(row.id);
         setInbox(data);
         setInboxError("");
         const url = new URL(window.location.href);
         if (url.searchParams.get("inbox") === "1") {
           setInboxOpen(true);
+          setInboxNotice(null);
           url.searchParams.delete("inbox");
           window.history.replaceState(null, "", url);
+        } else {
+          setInboxNotice((previous) => newest ?? (
+            previous && data.rows.some((row) => row.id === previous.id && !row.read_at) ? previous : null
+          ));
         }
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && [401, 423].includes(error.status)) recheck();
         setInboxError(error instanceof Error ? error.message : "Could not load notifications.");
+      } finally {
+        loading = false;
+        if (!controller.signal.aborted && document.visibilityState === "visible") {
+          timer = window.setTimeout(loadInbox, 12_000);
+        }
       }
-      timer = window.setTimeout(loadInbox, 30_000);
     }
 
+    document.addEventListener("visibilitychange", loadInbox);
+    window.addEventListener("pageshow", loadInbox);
     void loadInbox();
     return () => {
       controller.abort();
       window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", loadInbox);
+      window.removeEventListener("pageshow", loadInbox);
     };
   }, [canReadNotifications, inboxRevision, recheck]);
   useEffect(() => {
@@ -857,6 +879,7 @@ export default function Portal() {
       if (event.data !== "open-notifications") return;
       if (canReadNotifications) {
         setInboxOpen(true);
+        setInboxNotice(null);
         setInboxRevision((revision) => revision + 1);
       } else {
         const url = new URL(window.location.href);
@@ -891,6 +914,7 @@ export default function Portal() {
     setInboxRevision((revision) => revision + 1);
   }
   function openInbox() {
+    setInboxNotice(null);
     setInboxOpen(true);
     refreshInbox();
     bell.current?.focus();
@@ -1098,7 +1122,6 @@ export default function Portal() {
                   {unreadCount > 0 && <span className="notification-dot" aria-hidden="true" />}
                 </button>
                 <div id={inboxId} className="notification-panel" hidden={!inboxOpen}>
-                  {inboxOpen && <DeviceNotifications />}
                   {inbox && <Notifications data={inbox} refresh={refreshInbox} />}
                   {inboxError ? (
                     <div className="notification-panel-status stack-sm">
@@ -1108,7 +1131,20 @@ export default function Portal() {
                   ) : !inbox && (
                     <p className="notification-panel-status muted" role="status">Loading notifications…</p>
                   )}
+                  {inboxOpen && <DeviceNotifications />}
                 </div>
+                {!inboxOpen && inboxNotice && (
+                  <div className="notification-panel inbox-notice">
+                    <div className="stack-sm" role="status">
+                      <strong>{inboxNotice.title}</strong>
+                      <p>{inboxNotice.message}</p>
+                    </div>
+                    <div className="portal-tabs">
+                      <button className="btn btn-dark btn-sm" type="button" onClick={openInbox}>Open inbox</button>
+                      <button className="btn btn-outline btn-sm" type="button" onClick={() => setInboxNotice(null)}>Dismiss</button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
             <InstallAppButton />
