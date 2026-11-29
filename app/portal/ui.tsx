@@ -68,7 +68,6 @@ export type Status = {
   pastor: boolean;
   unlocked: boolean;
   needsPin: boolean;
-  mfa: boolean;
   defense?: boolean;
 };
 

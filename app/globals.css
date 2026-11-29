@@ -2853,9 +2853,6 @@ tbody tr:hover {
 @media (prefers-reduced-motion: reduce) {
   .giving-plot-dots i { animation: none; }
 }
-.totp-key {
-  overflow-wrap: anywhere;
-}
 .dashboard-link {
   display: flex;
   gap: 12px;

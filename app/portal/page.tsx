@@ -48,7 +48,6 @@ type Module = {
   label: string;
   icon: string;
   permission?: string;
-  mfa?: boolean;
 };
 
 const navigationGroups: { key: string; label: string; modules: Module[] }[] = [
@@ -68,15 +67,14 @@ const navigationGroups: { key: string; label: string; modules: Module[] }[] = [
     key: "admin",
     label: "Admin Modules",
     modules: [
-      { key: "finance", label: "Finance Management", icon: "₱", permission: "finance.record", mfa: true },
-      { key: "members", label: "Member Management", icon: "♙", permission: "members.manage", mfa: true },
-      { key: "site", label: "Website Editor", icon: "◎", permission: "site.manage", mfa: true },
-      { key: "security", label: "Security & Roles", icon: "◇", permission: "security.roles", mfa: true },
+      { key: "finance", label: "Finance Management", icon: "₱", permission: "finance.record" },
+      { key: "members", label: "Member Management", icon: "♙", permission: "members.manage" },
+      { key: "site", label: "Website Editor", icon: "◎", permission: "site.manage" },
+      { key: "security", label: "Security & Roles", icon: "◇", permission: "security.roles" },
     ],
   },
 ];
 const modules = navigationGroups.flatMap((group) => group.modules);
-type Factor = { id: string; secret?: string; qrCode?: string };
 type SectionProps = { view: string; status: Status; recheck: () => void; initialPrayer?: boolean };
 
 function AuthCard({
@@ -374,104 +372,6 @@ function EmailLogin({ refresh, back }: { refresh: () => void; back: () => void }
   );
 }
 
-function Authenticator({ refresh }: { refresh: () => void }) {
-  const [factor, setFactor] = useState<Factor>();
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function start() {
-    setBusy(true);
-    setMessage("");
-    try {
-      setFactor(await api<Factor>("mfa-start", new FormData()));
-    } catch (error) {
-      setMessage(
-        error instanceof Error
-          ? error.message
-          : "Could not start verification.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <Card title="Authenticator verification">
-      {factor ? (
-        <>
-          {factor.secret && (
-            <div className="notice stack-sm">
-              {factor.qrCode && (
-                <Image
-                  src={factor.qrCode}
-                  alt="Scan this QR code in your authenticator app"
-                  width={180}
-                  height={180}
-                  unoptimized
-                />
-              )}
-              {factor.qrCode && (
-                <span>Scan the QR code with your authenticator app.</span>
-              )}
-              <details>
-                <summary>Enter a setup key manually</summary>
-                <p>
-                  Add a time-based account named Overcomers in your
-                  authenticator app.
-                </p>
-                <code className="totp-key">{factor.secret}</code>
-              </details>
-            </div>
-          )}
-          <p className="page-desc">
-            Enter the current six-digit code from your authenticator app.
-          </p>
-          <Action
-            key={factor.id}
-            path="mfa-verify"
-            label="Verify authenticator"
-            onDone={() => {
-              setFactor(undefined);
-              refresh();
-            }}
-          >
-            <input type="hidden" name="factor" value={factor.id} />
-            <Field
-              label="Authenticator code"
-              name="code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9]{6}"
-              maxLength={6}
-              required
-            />
-          </Action>
-          {factor.secret && (
-            <div>
-              <button
-                className="btn btn-outline"
-                disabled={busy}
-                onClick={start}
-              >
-                {busy ? "Please wait…" : "Restart authenticator setup"}
-              </button>
-            </div>
-          )}
-        </>
-      ) : (
-        <div>
-          <button className="btn btn-dark" disabled={busy} onClick={start}>
-            {busy ? "Please wait…" : "Verify administrator access"}
-          </button>
-        </div>
-      )}
-      {message && (
-        <p className="form-error" role="alert">
-          {message}
-        </p>
-      )}
-    </Card>
-  );
-}
-
 function Dashboard({
   available,
   navigate,
@@ -721,7 +621,6 @@ function Section({ view, status, recheck, initialPrayer }: SectionProps) {
   const [year, setYear] = useState(localDate().slice(0, 4));
   const refresh = () => setRevision((value) => value + 1);
   const currentModule = modules.find((item) => item.key === view);
-  const needsMfa = Boolean(currentModule?.mfa && !status.mfa);
   const query = new URLSearchParams({
     page: String(page),
     month: String(month),
@@ -729,7 +628,6 @@ function Section({ view, status, recheck, initialPrayer }: SectionProps) {
     ...(view === "directory" ? directoryFilters : {}),
   }).toString();
   useEffect(() => {
-    if (needsMfa) return;
     const controller = new AbortController();
     const load = () => api<unknown>(view + "?" + query, undefined, controller.signal)
       .then((response) => {
@@ -755,8 +653,7 @@ function Section({ view, status, recheck, initialPrayer }: SectionProps) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [view, needsMfa, query, recheck, revision]);
-  if (needsMfa) return <Authenticator refresh={recheck} />;
+  }, [view, query, recheck, revision]);
   if (error)
     return (
       <Card title="Section unavailable">
@@ -859,25 +756,7 @@ function Section({ view, status, recheck, initialPrayer }: SectionProps) {
       section = <Security data={data as SecurityData} refresh={refresh} />;
       break;
   }
-  const optionalMfa =
-    !status.mfa &&
-    ((view === "reservations" &&
-      (status.pastor || status.permissions.includes("reservation.approve"))) ||
-      (view === "announcements" && status.roles.includes("media_admin")) ||
-      (view === "calendar" && status.permissions.includes("events.manage")));
-  return (
-    <div className="stack">
-      {optionalMfa && (
-        <Authenticator
-          refresh={() => {
-            recheck();
-            refresh();
-          }}
-        />
-      )}
-      {section}
-    </div>
-  );
+  return <div className="stack">{section}</div>;
 }
 
 export default function Portal() {

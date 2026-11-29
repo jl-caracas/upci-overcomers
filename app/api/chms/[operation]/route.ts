@@ -73,7 +73,6 @@ export async function GET(request: NextRequest, context: Context) {
         pastor: user.pastor,
         unlocked: user.unlocked,
         needsPin: !user.credential,
-        mfa: user.adminVerified,
         defense: user.inDefenseSession,
       });
     }
@@ -85,11 +84,11 @@ export async function GET(request: NextRequest, context: Context) {
     }
     if (operation === "receipt") {
       const contribution = uuid(request.nextUrl.searchParams.get("id") || "");
-      const canReview =
-        user.adminVerified && user.permissions.includes("finance.verify");
+      const canReview = user.permissions.includes("finance.verify");
+      if (!canReview) requirePermission(user, "giving.read_self");
       const records = user.db
         .from("contributions")
-        .select("member_id,current_receipt_id")
+        .select("current_receipt_id")
         .eq("id", contribution);
       const giving = result(
         await (
@@ -98,9 +97,6 @@ export async function GET(request: NextRequest, context: Context) {
       );
       if (!giving?.current_receipt_id)
         throw new RequestError("Receipt unavailable.", 404);
-      if (giving.member_id !== user.member.id)
-        requirePermission(user, "finance.verify", true);
-      else if (!canReview) requirePermission(user, "giving.read_self");
       const receipt = result(
         await user.db
           .from("contribution_receipts")
@@ -312,8 +308,6 @@ export async function POST(request: NextRequest, context: Context) {
     const user = await identity(undefined, request.nextUrl);
     if (!demoMode && !user.auth)
       throw new RequestError("Authentication session unavailable.", 401);
-    if (demoMode && (operation === "mfa-start" || operation === "mfa-verify"))
-      return json({ ok: true });
     if (operation === "unlock") {
       await unlock(user, String(input.get("pin") || ""));
       return json({ ok: true });
@@ -328,74 +322,6 @@ export async function POST(request: NextRequest, context: Context) {
       } else {
         await removePushDevice(user, input);
       }
-      return json({ ok: true });
-    }
-    if (operation === "mfa-start") {
-      const { data, error } = await user.auth!.auth.mfa.listFactors();
-      if (error)
-        throw new RequestError("Could not read authenticator setup.", 502);
-      const factor = data.totp.find((item) => item.status === "verified");
-      if (factor) return json({ id: factor.id });
-      // Starting setup again replaces unfinished TOTP enrollments only.
-      for (const pending of data.all.filter(
-        (item) => item.factor_type === "totp" && item.status === "unverified",
-      )) {
-        const { error: removalError } = await user.auth!.auth.mfa.unenroll({
-          factorId: pending.id,
-        });
-        if (removalError && removalError.code !== "mfa_factor_not_found")
-          throw authServiceError(
-            removalError,
-            "Could not restart authenticator setup. Try again.",
-          );
-      }
-      const { data: enrollment, error: enrollError } =
-        await user.auth!.auth.mfa.enroll({ factorType: "totp" });
-      if (enrollError)
-        throw authServiceError(
-          enrollError,
-          enrollError.code === "mfa_totp_enroll_not_enabled"
-            ? "Authenticator setup is disabled. Ask the portal administrator to enable TOTP enrollment in Supabase."
-            : "Could not set up the authenticator. Try again.",
-        );
-      if (!enrollment)
-        throw new RequestError("Could not set up the authenticator.", 502);
-      const prefix = "data:image/svg+xml;utf-8,";
-      const qr = enrollment.totp.qr_code;
-      return json({
-        id: enrollment.id,
-        secret: enrollment.totp.secret,
-        qrCode: qr.startsWith(prefix)
-          ? "data:image/svg+xml;charset=utf-8," +
-            encodeURIComponent(qr.slice(prefix.length))
-          : undefined,
-      });
-    }
-    if (operation === "mfa-verify") {
-      const factorId = uuid(String(input.get("factor") || ""));
-      const code = String(input.get("code") || "");
-      if (!/^\d{6}$/.test(code))
-        throw new RequestError("Enter the six-digit authenticator code.");
-      const { data, error } = await user.auth!.auth.mfa.listFactors();
-      if (
-        error ||
-        !data.all.some(
-          (factor) => factor.id === factorId && factor.factor_type === "totp",
-        )
-      ) {
-        throw new RequestError("Authenticator setup is unavailable.", 403);
-      }
-      const verification = await user.auth!.auth.mfa.challengeAndVerify({
-        factorId,
-        code,
-      });
-      if (verification.error)
-        throw authServiceError(
-          verification.error,
-          verification.error.code === "mfa_totp_verify_not_enabled"
-            ? "Authenticator verification is disabled. Ask the portal administrator to enable TOTP verification in Supabase."
-            : "Use the current six-digit code for Overcomers in your authenticator app. If setup was restarted, add the new QR code first.",
-        );
       return json({ ok: true });
     }
     await portalAction(user, operation, input);

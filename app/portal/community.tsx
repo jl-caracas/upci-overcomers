@@ -348,7 +348,7 @@ export function Calendar({
   };
   return (
     <div className="stack church-calendar">
-      {status.mfa && status.permissions.includes("events.manage") && (
+      {status.permissions.includes("events.manage") && (
         <CollapsibleForm openLabel="Add event" closeLabel="Hide event form">
           <Card title="Create church event">
             <Action path="create-event" label="Save event" onDone={refresh}>

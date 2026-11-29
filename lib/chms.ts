@@ -124,10 +124,8 @@ async function demoIdentity() {
     pastor,
     credential: null,
     unlocked: true,
-    adminVerified: true,
     inDefenseSession: false,
     sessionId: randomUUID(),
-    aal: "aal2",
   };
 }
 
@@ -233,13 +231,6 @@ export async function identity(
         .maybeSingle(),
     );
   const authenticators = claims.amr ?? [];
-  const totpVerified = authenticators.some(
-    (entry) =>
-      typeof entry !== "string" &&
-      ["totp", "mfa/totp"].includes(entry.method) &&
-      entry.timestamp >= Date.now() / 1000 - 8 * 3600,
-  );
-  const aal = claims.aal === "aal2" && totpVerified ? "aal2" : "aal1";
   const defenseAccount =
     requestUrl &&
     defenseAccounts(requestUrl).find(
@@ -264,10 +255,8 @@ export async function identity(
     pastor,
     credential,
     unlocked: Boolean(unlocked) || inDefenseSession,
-    adminVerified: aal === "aal2" || inDefenseSession,
     inDefenseSession,
     sessionId,
-    aal,
   };
 }
 
@@ -276,7 +265,6 @@ export type Identity = Awaited<ReturnType<typeof identity>>;
 export function requirePermission(
   user: Identity,
   permission: string,
-  admin = false,
 ) {
   const allowed =
     user.permissions.includes(permission) ||
@@ -286,8 +274,6 @@ export function requirePermission(
       "Your account does not have access to this feature.",
       403,
     );
-  if (admin && !user.adminVerified)
-    throw new RequestError("Complete authenticator verification first.", 403);
 }
 
 const derive = promisify(scrypt);

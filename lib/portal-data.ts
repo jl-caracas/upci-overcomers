@@ -89,7 +89,6 @@ export async function portalData(
     case "announcements": {
       requirePermission(user, "member.directory");
       const review =
-        user.adminVerified &&
         user.roles.includes("media_admin") &&
         user.permissions.includes("announcement.review");
       const list = db
@@ -259,9 +258,7 @@ export async function portalData(
     }
     case "reservations": {
       requirePermission(user, "reservation.request");
-      const review =
-        user.adminVerified &&
-        (user.pastor || user.permissions.includes("reservation.approve"));
+      const review = user.pastor || user.permissions.includes("reservation.approve");
       const list = db
         .from("reservations")
         .select("id,title,purpose,starts_at,ends_at,status,decision_note")
@@ -356,7 +353,7 @@ export async function portalData(
       const year = query.get("year") || new Date().getFullYear().toString();
       if (!/^20\d{2}$/.test(year))
         throw new RequestError("Select a year between 2000 and 2099.");
-      const canViewAnalytics = user.adminVerified && user.permissions.includes("finance.reports");
+      const canViewAnalytics = user.permissions.includes("finance.reports");
       const [giving, people, types, pledges, fees, report, analytics] = await Promise.all([
         financeLedger
           ? records

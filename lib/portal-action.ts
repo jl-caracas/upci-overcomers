@@ -262,7 +262,7 @@ export async function portalAction(
       return;
     }
     case "link-account": {
-      requirePermission(user, "members.invite", true);
+      requirePermission(user, "members.invite");
       const memberId = uuid(note(input, "member", 36));
       const account = note(input, "account", 254);
       let accountId: string;
