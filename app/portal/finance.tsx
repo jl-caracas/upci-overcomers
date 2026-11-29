@@ -1,6 +1,15 @@
 "use client";
 
 import { useState } from "react";
+import {
+  givingCategories,
+  installmentStatus,
+  monthLabel,
+  monthlyGiving,
+  type GivingCategory,
+  type GivingDay,
+} from "@/lib/giving-analytics";
+import { GivingAnalytics, GivingSummary } from "./giving-analytics";
 import { GivingSlipScan } from "./giving-slip-scan";
 import { slipAmount, slipCategories, slipCents, type GivingSlip } from "./giving-slip";
 import {
@@ -39,11 +48,12 @@ type Balance = {
   paid_cents: number;
   remaining_cents: number;
   payment_status: string;
-  due_month?: string;
 };
+type Installment = Balance & { due_month: string; kind: "regular" | "special" };
 type GivingData = {
   rows: GivingRow[];
-  balances: { pledges: Balance[]; fees: Balance[] };
+  balances: { pledges: Installment[]; fees: Balance[] };
+  analytics: GivingDay[];
 };
 type Category = {
   id: string;
@@ -66,6 +76,7 @@ type FinanceData = {
     event_fees: { title: string };
   }[];
   report: { given_month: string; name: string; total_cents: number }[];
+  analytics: GivingDay[] | null;
 };
 
 function reversed(row: GivingRow) {
@@ -99,15 +110,65 @@ function Balances({ title, rows }: { title: string; rows: Balance[] }) {
           "Status",
         ]}
         rows={rows.map((row) => [
-          row.due_month
-            ? row.title + " · " + row.due_month.slice(0, 7)
-            : row.title,
+          row.title,
           peso(row.expected_cents),
           peso(row.paid_cents),
           peso(row.remaining_cents),
           <Badge key="status" value={row.payment_status} />,
         ])}
       />
+    </Card>
+  );
+}
+
+function GivingBreakdown({ data, today, showSpecial }: { data: GivingData; today: string; showSpecial: boolean }) {
+  const [category, setCategory] = useState<GivingCategory>("pledge");
+  const activeCategory = category === "special_pledge" && !showSpecial ? "pledge" : category;
+  const currentMonth = today.slice(0, 7);
+  const donations = activeCategory === "tithes" || activeCategory === "offering";
+  const installments = donations ? [] : data.balances.pledges
+    .filter((row) => row.kind === (activeCategory === "pledge" ? "regular" : "special"))
+    .sort((left, right) => {
+      const leftUpcoming = left.due_month.slice(0, 7) > currentMonth;
+      const rightUpcoming = right.due_month.slice(0, 7) > currentMonth;
+      if (leftUpcoming !== rightUpcoming) return leftUpcoming ? 1 : -1;
+      return (leftUpcoming ? 1 : -1) * left.due_month.localeCompare(right.due_month)
+        || left.title.localeCompare(right.title);
+    });
+
+  return (
+    <Card title="Giving breakdown">
+      <div className="portal-tabs" role="group" aria-label="Giving categories">
+        {givingCategories.filter(([key]) => showSpecial || key !== "special_pledge").map(([key, label]) => (
+          <button
+            type="button"
+            key={key}
+            className={"btn " + (activeCategory === key ? "btn-dark" : "btn-outline")}
+            aria-pressed={activeCategory === key}
+            onClick={() => setCategory(key)}
+          >{label}</button>
+        ))}
+      </div>
+      {donations ? (
+        <Table
+          columns={["Month", "Verified giving"]}
+          rows={monthlyGiving(data.analytics, activeCategory, currentMonth).map(([month, amount]) => [
+            monthLabel(month),
+            peso(amount),
+          ])}
+        />
+      ) : (
+        <Table
+          columns={["Due month", "Expected amount", "Verified amount", "Status"]}
+          rows={installments.map((row) => [
+            <div key="due">{monthLabel(row.due_month)}<small className="muted giving-commitment">{row.title}</small></div>,
+            peso(row.expected_cents),
+            peso(row.paid_cents),
+            <Badge key="status" value={installmentStatus(row.due_month, row.expected_cents, row.paid_cents, currentMonth)} />,
+          ])}
+          empty="No pledge installments to show."
+        />
+      )}
     </Card>
   );
 }
@@ -121,56 +182,64 @@ export function MyGiving({
   refresh: () => void;
   canUpload: boolean;
 }) {
+  const today = localDate();
+  const showSpecial = data.balances.pledges.some((row) => row.kind === "special");
+  const needsReceipt = canUpload && data.rows.some((row) => ["pending_receipt", "rejected"].includes(row.status));
   return (
     <div className="stack">
-      <Card title="Giving history">
-        {data.rows.length ? (
-          data.rows.map((row) => (
-            <article className="record stack-sm" key={row.id}>
-              <div className="between gap8">
-                <strong>
-                  {peso(row.amount_cents)} ·{" "}
-                  {row.method === "gcash" ? "GCash" : "Cash"}
-                </strong>
-                <Badge value={reversed(row) ? "reversed" : row.status} />
-              </div>
-              <small className="muted">
-                {dateLabel(row.given_on)}
-                {row.reference && " · Reference " + row.reference}
-              </small>
-              {row.rejection_reason && (
-                <p className="form-error">{row.rejection_reason}</p>
-              )}
-              {row.current_receipt_id && (
-                <div>
-                  <ReceiptLink id={row.id} />
+      <GivingSummary days={data.analytics} showSpecial={showSpecial} />
+      <GivingBreakdown data={data} today={today} showSpecial={showSpecial} />
+      <GivingAnalytics days={data.analytics} today={today} />
+      <details className="card giving-transactions" open={needsReceipt}>
+        <summary className="card-title">Transactions &amp; receipts</summary>
+        <div className="stack">
+          {data.rows.length ? (
+            data.rows.map((row) => (
+              <article className="record stack-sm" key={row.id}>
+                <div className="between gap8">
+                  <strong>
+                    {peso(row.amount_cents)} ·{" "}
+                    {row.method === "gcash" ? "GCash" : "Cash"}
+                  </strong>
+                  <Badge value={reversed(row) ? "reversed" : row.status} />
                 </div>
-              )}
-              {canUpload &&
-                ["pending_receipt", "rejected"].includes(row.status) && (
-                  <Action
-                    path="upload-receipt"
-                    label="Submit receipt"
-                    onDone={refresh}
-                  >
-                    <RecordId id={row.id} />
-                    <Field
-                      label="Receipt screenshot (PNG, JPEG or WebP, up to 4 MB)"
-                      name="receipt"
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      required
-                    />
-                  </Action>
+                <small className="muted">
+                  {dateLabel(row.given_on)}
+                  {row.reference && " · Reference " + row.reference}
+                </small>
+                {row.rejection_reason && (
+                  <p className="form-error">{row.rejection_reason}</p>
                 )}
-            </article>
-          ))
-        ) : (
-          <p className="muted">You have no recorded giving yet.</p>
-        )}
-      </Card>
-      <Balances title="Pledge installments" rows={data.balances.pledges} />
-      <Balances title="Event collections" rows={data.balances.fees} />
+                {row.current_receipt_id && (
+                  <div>
+                    <ReceiptLink id={row.id} />
+                  </div>
+                )}
+                {canUpload &&
+                  ["pending_receipt", "rejected"].includes(row.status) && (
+                    <Action
+                      path="upload-receipt"
+                      label="Submit receipt"
+                      onDone={refresh}
+                    >
+                      <RecordId id={row.id} />
+                      <Field
+                        label="Receipt screenshot (PNG, JPEG or WebP, up to 4 MB)"
+                        name="receipt"
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        required
+                      />
+                    </Action>
+                  )}
+              </article>
+            ))
+          ) : (
+            <p className="muted">You have no recorded giving yet.</p>
+          )}
+        </div>
+      </details>
+      {data.balances.fees.length > 0 && <Balances title="Event collections" rows={data.balances.fees} />}
     </div>
   );
 }
@@ -566,21 +635,30 @@ export function Finance({
   const [tab, setTab] = useState("giving");
   const [filter, setFilter] = useState("all");
   const allowed = status.permissions;
-  const verifiedRows = data.rows.filter((row) => row.status === "verified");
-  const verifiedTotal = verifiedRows.reduce((sum, row) => sum + Number(row.amount_cents), 0);
-  const currentMonth = localDate().slice(0, 7);
-  const verifiedThisMonth = verifiedRows
-    .filter((row) => row.given_on.slice(0, 7) === currentMonth)
-    .reduce((sum, row) => sum + Number(row.amount_cents), 0);
+  const today = localDate();
+  const currentMonth = today.slice(0, 7);
+  const verifiedDays = data.analytics ?? data.rows
+    .filter((row) => row.status === "verified" && !reversed(row))
+    .map((row) => ({ given_on: row.given_on, total_cents: row.amount_cents }));
+  const verifiedTotal = verifiedDays.reduce((sum, day) => sum + Number(day.total_cents), 0);
+  const verifiedThisMonth = verifiedDays
+    .filter((day) => day.given_on.slice(0, 7) === currentMonth)
+    .reduce((sum, day) => sum + Number(day.total_cents), 0);
   const receiptRequests = data.rows.filter((row) => row.status === "pending_receipt").length;
   const pendingVerification = data.rows.filter((row) => row.status === "pending_verification").length;
   return (
     <div className="stack">
+      {data.analytics && (
+        <>
+          <GivingSummary days={data.analytics} showSpecial />
+          <GivingAnalytics days={data.analytics} today={today} church />
+        </>
+      )}
       <div className="grid4 kpis finance-kpis">
-        <Metric label="Total verified" value={peso(verifiedTotal)} hint="Verified contributions only" icon="▣" />
-        <Metric label="Verified this month" value={peso(verifiedThisMonth)} hint="Current calendar month" icon="▥" />
-        <Metric label="Receipt requests" value={String(receiptRequests)} hint="Member upload required" icon="↥" />
-        <Metric label="Pending verification" value={String(pendingVerification)} hint="Finance review needed" icon="◷" />
+        <Metric label="Total verified" value={peso(verifiedTotal)} hint={data.analytics ? "All-time verified contributions" : "On this ledger page"} icon="▣" />
+        <Metric label="Verified this month" value={peso(verifiedThisMonth)} hint={data.analytics ? "Current calendar month" : "On this ledger page"} icon="▥" />
+        <Metric label="Receipt requests" value={String(receiptRequests)} hint="On this ledger page" icon="↥" />
+        <Metric label="Pending verification" value={String(pendingVerification)} hint="On this ledger page" icon="◷" />
       </div>
       <div className="portal-tabs" aria-label="Finance views">
         {[

@@ -2691,6 +2691,156 @@ tbody tr:hover {
   gap: 8px;
   flex-wrap: wrap;
 }
+.giving-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.giving-summary > div {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f9f8fc;
+}
+.giving-summary dt {
+  color: #62616c;
+  font-size: 12px;
+  font-weight: 600;
+}
+.giving-summary dd {
+  margin: 5px 0 0;
+  font-size: clamp(1.125rem, 2vw, 1.6rem);
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.giving-commitment {
+  display: block;
+  margin-top: 3px;
+}
+.badge.done {
+  background: #edf4ef;
+  color: #38614a;
+}
+.badge.missed {
+  background: #fbefed;
+  color: #8c4d42;
+}
+.giving-transactions > summary {
+  cursor: pointer;
+}
+.giving-transactions[open] > .stack {
+  margin-top: 14px;
+}
+.giving-analytics-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.giving-analytics-total {
+  display: block;
+  margin-top: 8px;
+  font-size: clamp(1.625rem, 4vw, 2.75rem);
+  line-height: 1.15;
+  font-weight: 550;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+.giving-intervals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.giving-intervals button {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 7px 9px;
+  background: transparent;
+  color: #62616c;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  text-transform: capitalize;
+}
+.giving-intervals button:hover,
+.giving-intervals button[aria-pressed="true"] {
+  background: #f2edfb;
+  color: #443266;
+}
+.giving-plot {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.giving-plot-value {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f7f5fa;
+  color: #504463;
+  font-size: 12px;
+}
+.giving-plot-bars {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 3px;
+  padding: 10px 0 0;
+}
+.giving-plot-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 130px;
+  min-width: 0;
+  border: 0;
+  border-bottom: 2px solid #e6e1ec;
+  border-radius: 6px 6px 0 0;
+  padding: 4px 0;
+  background: transparent;
+  cursor: pointer;
+}
+.giving-plot-bar:hover,
+.giving-plot-bar[data-active="true"] {
+  border-bottom-color: #776189;
+  background: #f6f2fa;
+}
+.giving-plot-dots {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 3px;
+}
+.giving-plot-dots i {
+  width: clamp(3px, 0.7vw, 7px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #b6a7c8;
+  animation: giving-dot-in 300ms ease-out var(--dot-delay) both;
+}
+.giving-plot-bar[data-current="true"] i,
+.giving-plot-bar[data-active="true"] i {
+  background: #62487f;
+}
+.giving-plot-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  color: #62616c;
+  font-size: 11px;
+}
+@keyframes giving-dot-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.5); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .giving-plot-dots i { animation: none; }
+}
 .totp-key {
   overflow-wrap: anywhere;
 }

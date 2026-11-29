@@ -804,8 +804,9 @@ export function Members({
         </Action>
       </Card>
       {status.permissions.includes("members.invite") && (
-        <Card title="Link an approved Supabase Auth account">
-          <Action path="link-account" label="Link account" onDone={refresh}>
+        <Card title="Approve a registered account">
+          <p className="card-desc">Confirm the registrant’s identity before linking. You can use the email on the selected member record or enter the account’s user ID.</p>
+          <Action path="link-account" label="Approve and link account" onDone={refresh}>
             <div className="form-grid">
               <MemberPicker
                 label="Member"
@@ -813,10 +814,10 @@ export function Members({
                 options={memberOptions}
               />
               <Field
-                label="Existing Supabase Auth user ID"
+                label="Registered email or account user ID"
                 name="account"
                 required
-                maxLength={36}
+                maxLength={254}
               />
             </div>
           </Action>

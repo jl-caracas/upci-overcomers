@@ -18,6 +18,7 @@ export async function api<T>(
     throw new ApiError(
       data.error || "The request could not be completed.",
       response.status,
+      data.code,
     );
   return data as T;
 }
@@ -26,6 +27,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public status: number,
+    public code?: string,
   ) {
     super(message);
   }
@@ -72,6 +74,9 @@ export type Status = {
 
 export function Badge({ value }: { value: string }) {
   const label: Record<string, string> = {
+    done: "Done",
+    missed: "Missed",
+    pending: "Pending",
     pending_receipt: "Receipt needed",
     pending_verification: "Awaiting Finance review",
   };

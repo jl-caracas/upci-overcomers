@@ -1,4 +1,5 @@
 import { type Identity, RequestError, requirePermission, result } from "./chms";
+import { type GivingDay } from "./giving-analytics";
 
 export const siteKeys = [
   "site_name",
@@ -12,6 +13,59 @@ const givingFields =
   "id,member_id,method,status,amount_cents,given_on,reference,current_receipt_id,rejection_reason,contribution_reversals(id)";
 const memberFields =
   "id,member_number,first_name,last_name,birth_date,email,contact,membership_type,status";
+
+type AnalyticsContribution = {
+  id: string;
+  given_on: string;
+  contribution_reversals: { id: string }[] | { id: string } | null;
+  contribution_allocations: {
+    amount_cents: number;
+    contribution_types: { code: string } | null;
+    pledge_periods: { pledges: { kind: string } | null } | null;
+  }[];
+};
+
+async function readGivingAnalytics(user: Identity, memberId: string | null): Promise<GivingDay[]> {
+  const response = await user.db.rpc("chms_giving_analytics", { p_member: memberId });
+  if (user.auth || response.error?.code !== "PGRST202") return result(response);
+
+  // The local demo can read older schemas before the analytics migration is installed.
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Manila" }).format(new Date());
+  const daily = new Map<string, GivingDay>();
+  const pageSize = 200;
+  let after: string | undefined;
+  do {
+    const records = user.db
+      .from("contributions")
+      .select("id,given_on,contribution_reversals(id),contribution_allocations(amount_cents,contribution_types(code),pledge_periods(pledges(kind)))")
+      .eq("status", "verified")
+      .lte("given_on", today)
+      .order("id")
+      .limit(pageSize);
+    if (memberId) records.eq("member_id", memberId);
+    if (after) records.gt("id", after);
+    const rows = result(await records.overrideTypes<AnalyticsContribution[], { merge: false }>()) ?? [];
+    for (const row of rows) {
+      const reversals = row.contribution_reversals;
+      if (Array.isArray(reversals) ? reversals.length > 0 : Boolean(reversals)) continue;
+      for (const allocation of row.contribution_allocations) {
+        const day = daily.get(row.given_on) ?? {
+          given_on: row.given_on, total_cents: 0, tithes: 0, offering: 0, pledge: 0, special_pledge: 0,
+        };
+        const amount = Number(allocation.amount_cents);
+        const code = allocation.contribution_types?.code;
+        const kind = allocation.pledge_periods?.pledges?.kind;
+        day.total_cents += amount;
+        if (code === "tithes" || code === "offering") day[code] += amount;
+        if (kind === "regular") day.pledge += amount;
+        if (kind === "special") day.special_pledge += amount;
+        daily.set(row.given_on, day);
+      }
+    }
+    after = rows.length === pageSize ? rows[rows.length - 1].id : undefined;
+  } while (after);
+  return [...daily.values()].sort((left, right) => left.given_on.localeCompare(right.given_on));
+}
 
 type DirectoryRow = {
   id: string;
@@ -186,18 +240,22 @@ export async function portalData(
     }
     case "giving": {
       requirePermission(user, "giving.read_self");
-      const [giving, balances] = await Promise.all([
-        db
-          .from("contributions")
-          .select(givingFields)
-          .eq("member_id", member.id)
-          .neq("status", "draft")
-          .order("given_on", { ascending: false })
-          .order("id")
-          .limit(100),
+      const records = db
+        .from("contributions")
+        .select(givingFields)
+        .eq("member_id", member.id)
+        .neq("status", "draft")
+        .order("given_on", { ascending: false })
+        .order("id")
+        .limit(100);
+      if (query.get("view") === "overview") return { rows: result(await records) };
+
+      const [giving, balances, analytics] = await Promise.all([
+        records,
         db.rpc("chms_balances", { p_member: member.id }),
+        readGivingAnalytics(user, member.id),
       ]);
-      return { rows: result(giving), balances: result(balances) };
+      return { rows: result(giving), balances: result(balances), analytics };
     }
     case "reservations": {
       requirePermission(user, "reservation.request");
@@ -298,7 +356,8 @@ export async function portalData(
       const year = query.get("year") || new Date().getFullYear().toString();
       if (!/^20\d{2}$/.test(year))
         throw new RequestError("Select a year between 2000 and 2099.");
-      const [giving, people, types, pledges, fees, report] = await Promise.all([
+      const canViewAnalytics = user.adminVerified && user.permissions.includes("finance.reports");
+      const [giving, people, types, pledges, fees, report, analytics] = await Promise.all([
         financeLedger
           ? records
               .order("given_on", { ascending: false })
@@ -330,6 +389,9 @@ export async function portalData(
               p_before: Number(year) + 1 + "-01-01",
             })
           : Promise.resolve({ data: [], error: null }),
+        canViewAnalytics
+          ? readGivingAnalytics(user, null)
+          : Promise.resolve(null),
       ]);
       return {
         rows: result(giving),
@@ -338,6 +400,7 @@ export async function portalData(
         pledgeTargets: result(pledges),
         feeTargets: result(fees),
         report: result(report),
+        analytics,
       };
     }
     case "site": {

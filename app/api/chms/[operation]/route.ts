@@ -10,7 +10,8 @@ import {
 import { portalAction, uuid } from "@/lib/portal-action";
 import { portalData, receiptBucket, siteKeys } from "@/lib/portal-data";
 import { defenseAccounts, defenseOptions } from "@/lib/defense";
-import { authClient, database } from "@/lib/supabase";
+import { demoAccounts, demoPassword, localDemoEnabled } from "@/lib/demo-login";
+import { authClient, database, transientAuthClient } from "@/lib/supabase";
 
 const privateHeaders = {
   "Cache-Control": "private, no-store",
@@ -23,7 +24,7 @@ function json(data: unknown, status = 200) {
 }
 function failure(error: unknown) {
   if (error instanceof RequestError)
-    return json({ error: error.message }, error.status);
+    return json({ error: error.message, code: error.code }, error.status);
   const message =
     error instanceof Error && error.message.endsWith("configured.")
       ? error.message
@@ -48,6 +49,8 @@ function authServiceError(
 export async function GET(request: NextRequest, context: Context) {
   const { operation } = await context.params;
   try {
+    if (operation === "login-options")
+      return json({ demoMode: localDemoEnabled(request.nextUrl) });
     if (operation === "defense-accounts")
       return json(defenseOptions(request.nextUrl));
     if (operation === "public") {
@@ -124,14 +127,22 @@ export async function GET(request: NextRequest, context: Context) {
 export async function POST(request: NextRequest, context: Context) {
   const { operation } = await context.params;
   try {
-    if (process.env.DEMO_MODE === "true" && operation === "demo-login") {
+    const demoMode = localDemoEnabled(request.nextUrl);
+    const origin = request.headers.get("origin");
+    const host = request.headers.get("host");
+    if (origin !== request.nextUrl.origin && (!host || origin !== request.nextUrl.protocol + "//" + host))
+      throw new RequestError(
+        "Open the portal directly to submit this request.",
+        403,
+      );
+    if (operation === "demo-login") {
+      if (!demoMode) throw new RequestError("Section not found.", 404);
       const jar = await cookies();
       const input = await request.formData();
       const email = String(input.get("email") || "").trim().toLowerCase();
       const password = String(input.get("password") || "");
-      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
-        throw new RequestError("Enter your email address.", 400);
-      if (!password) throw new RequestError("Enter your password.", 400);
+      if (password !== demoPassword || !demoAccounts.some((account) => account.email === email))
+        throw new RequestError("Choose a quick demo account to sign in.", 401);
       const db = database();
       const member = await db
         .from("members")
@@ -148,7 +159,7 @@ export async function POST(request: NextRequest, context: Context) {
       });
       return json({ ok: true });
     }
-    if (process.env.DEMO_MODE === "true") {
+    if (demoMode) {
       if (operation === "send-code" || operation === "verify-code")
         return json({ ok: true });
       if (operation === "sign-out") {
@@ -158,11 +169,6 @@ export async function POST(request: NextRequest, context: Context) {
       }
       if (operation === "unlock") return json({ ok: true });
     }
-    if (request.headers.get("origin") !== request.nextUrl.origin)
-      throw new RequestError(
-        "Open the portal directly to submit this request.",
-        403,
-      );
     const input = await request.formData();
     if (operation === "defense-login") {
       const account = defenseAccounts(request.nextUrl).find(
@@ -192,6 +198,45 @@ export async function POST(request: NextRequest, context: Context) {
             "Link this demo user and assign its role before the presentation.",
             403,
           );
+      } catch (failure) {
+        await auth.auth.signOut({ scope: "local" });
+        throw failure;
+      }
+      return json({ ok: true });
+    }
+    if (operation === "password-sign-in" || operation === "register") {
+      const email = String(input.get("email") || "").trim().toLowerCase();
+      const password = String(input.get("password") || "");
+      if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+        throw new RequestError("Enter your email address.");
+      if (!password || password.length > 128)
+        throw new RequestError("Enter a valid password.");
+      if (operation === "register" && password.length < 8)
+        throw new RequestError("Choose a password with at least 8 characters.");
+      const auth = transientAuthClient();
+      if (operation === "register") {
+        const { data, error } = await auth.auth.signUp({ email, password });
+        if (error) {
+          if (["user_already_exists", "email_exists"].includes(error.code ?? ""))
+            throw new RequestError("An account already exists. Try signing in.", 409);
+          if (error.code === "weak_password")
+            throw new RequestError("Choose a stronger password.");
+          throw authServiceError(error, "Registration is currently unavailable.");
+        }
+        if (data.session) await auth.auth.signOut({ scope: "local" });
+        return json({ approvalPending: true, emailConfirmationRequired: !data.session }, 201);
+      }
+      const { data, error } = await auth.auth.signInWithPassword({ email, password });
+      if (error)
+        throw authServiceError(error, error.code === "invalid_credentials"
+          ? "Email or password is incorrect."
+          : "Password sign-in is currently unavailable.");
+      try {
+        await identity(auth, request.nextUrl);
+        if (!data.session) throw new RequestError("Sign in again.", 401);
+        const portal = await authClient();
+        const { error: sessionError } = await portal.auth.setSession(data.session);
+        if (sessionError) throw authServiceError(sessionError, "Could not start your portal session.");
       } catch (failure) {
         await auth.auth.signOut({ scope: "local" });
         throw failure;
@@ -260,9 +305,9 @@ export async function POST(request: NextRequest, context: Context) {
       return json({ ok: true });
     }
     const user = await identity(undefined, request.nextUrl);
-    if (process.env.DEMO_MODE !== "true" && !user.auth)
+    if (!demoMode && !user.auth)
       throw new RequestError("Authentication session unavailable.", 401);
-    if (process.env.DEMO_MODE === "true" && (operation === "mfa-start" || operation === "mfa-verify"))
+    if (demoMode && (operation === "mfa-start" || operation === "mfa-verify"))
       return json({ ok: true });
     if (operation === "unlock") {
       await unlock(user, String(input.get("pin") || ""));

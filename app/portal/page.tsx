@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { demoAccounts, demoPassword } from "@/lib/demo-login";
 import {
   type ComponentProps,
   type FormEvent,
@@ -99,15 +100,6 @@ function AuthCard({
   );
 }
 
-const demoCredentials: { label: string; email: string; password: string }[] = [
-  { label: "Super Admin", email: "demo.super@overcomers.example", password: "Demo123!" },
-  { label: "Finance Admin", email: "demo.finance@overcomers.example", password: "Demo123!" },
-  { label: "Media Leader", email: "demo.media@overcomers.example", password: "Demo123!" },
-  { label: "Membership Admin", email: "demo.membership@overcomers.example", password: "Demo123!" },
-  { label: "Church Leader", email: "demo.leader@overcomers.example", password: "Demo123!" },
-  { label: "Member", email: "demo.member@overcomers.example", password: "Demo123!" },
-];
-
 function SimpleLogin({ refresh }: { refresh: () => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -161,14 +153,14 @@ function SimpleLogin({ refresh }: { refresh: () => void }) {
       <div className="quick-login">
         <p className="page-desc">Quick demo login:</p>
         <div className="form-grid">
-          {demoCredentials.map((cred) => (
+          {demoAccounts.map((cred) => (
             <button
               key={cred.email}
               type="button"
               className="btn btn-outline btn-sm"
               onClick={() => {
                 setEmail(cred.email);
-                setPassword(cred.password);
+                setPassword(demoPassword);
               }}
             >
               {cred.label}
@@ -180,7 +172,84 @@ function SimpleLogin({ refresh }: { refresh: () => void }) {
   );
 }
 
-function EmailLogin({ refresh }: { refresh: () => void }) {
+function PortalLogin({ refresh }: { refresh: () => void }) {
+  const [mode, setMode] = useState<"sign-in" | "register" | "code" | "waiting">("sign-in");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const registering = mode === "register";
+
+  function switchMode(value: typeof mode) {
+    setMode(value);
+    setMessage("");
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const body = new FormData(event.currentTarget);
+    setBusy(true);
+    setMessage("");
+    try {
+      if (registering) {
+        const result = await api<{ emailConfirmationRequired: boolean }>("register", body);
+        if (result.emailConfirmationRequired) setMessage("Confirm your email, then wait for a Membership Admin to link your account.");
+        else switchMode("waiting");
+      } else {
+        await api("password-sign-in", body);
+        refresh();
+      }
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "membership_pending") switchMode("waiting");
+      else setMessage(error instanceof Error ? error.message : "Could not complete your request.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (mode === "code") return <EmailLogin refresh={refresh} back={() => switchMode("sign-in")} />;
+  if (mode === "waiting") return <MembershipPending back={() => switchMode("sign-in")} />;
+
+  return (
+    <AuthCard title={registering ? "Create a portal account" : "Member sign-in"}>
+      {registering && <p className="page-desc">A Membership Admin will link your account before you can access the portal.</p>}
+      <form className="stack" onSubmit={submit}>
+        <Field label="Email address" name="email" type="email" autoComplete="email" maxLength={254} required />
+        <Field
+          key={mode}
+          label="Password"
+          name="password"
+          type="password"
+          autoComplete={registering ? "new-password" : "current-password"}
+          minLength={registering ? 8 : undefined}
+          maxLength={128}
+          required
+        />
+        <button className="btn btn-dark" disabled={busy}>
+          {busy ? "Please wait…" : registering ? "Create account" : "Sign in"}
+        </button>
+        {message && <p className="form-error" role="alert">{message}</p>}
+      </form>
+      <div className="portal-tabs">
+        <button type="button" className="btn btn-outline" onClick={() => switchMode(registering ? "sign-in" : "register")} disabled={busy}>
+          {registering ? "Back to sign-in" : "Register"}
+        </button>
+        {!registering && (
+          <button type="button" className="btn btn-outline" onClick={() => switchMode("code")} disabled={busy}>Use an email code</button>
+        )}
+      </div>
+    </AuthCard>
+  );
+}
+
+function MembershipPending({ back }: { back: () => void }) {
+  return (
+    <AuthCard title="Waiting for membership approval">
+      <p className="page-desc">A Membership Admin needs to link your account to your church member record. Once approved, return here to sign in.</p>
+      <button className="btn btn-outline" onClick={back}>Back to sign-in</button>
+    </AuthCard>
+  );
+}
+
+function EmailLogin({ refresh, back }: { refresh: () => void; back: () => void }) {
   const [email, setEmail] = useState("");
   const [codeSent, setCodeSent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -300,6 +369,7 @@ function EmailLogin({ refresh }: { refresh: () => void }) {
           </p>
         )}
       </form>
+      <button type="button" className="btn btn-outline" onClick={back} disabled={busy}>Back to password sign-in</button>
     </AuthCard>
   );
 }
@@ -427,7 +497,7 @@ function Dashboard({
     Promise.all([
       read<{ rows: DashboardOverview["announcements"] }>("announcements"),
       read<{ events: DashboardOverview["events"]; reservations: unknown[]; announcements: unknown[]; birthdays: unknown[] }>(`calendar?month=${new Date().getMonth() + 1}&year=${new Date().getFullYear()}`),
-      read<{ rows: DashboardOverview["giving"] }>("giving"),
+      read<{ rows: DashboardOverview["giving"] }>("giving?view=overview"),
       read<{ people: DashboardOverview["members"] }>("directory?page=1"),
     ]).then(([announcements, calendar, giving, members]) => {
       if (!active) return;
@@ -814,6 +884,7 @@ export default function Portal() {
   const [status, setStatus] = useState<Status | null>();
   const [demoMode, setDemoMode] = useState<boolean>();
   const [failure, setFailure] = useState("");
+  const [pendingMembership, setPendingMembership] = useState(false);
   const [view, setView] = useState("dashboard");
   const [menu, setMenu] = useState(false);
   const [inbox, setInbox] = useState<NotificationInbox | null>(null);
@@ -840,12 +911,15 @@ export default function Portal() {
         }
         setStatus(value);
         setFailure("");
+        setPendingMembership(false);
       })
       .catch((error) => {
         setStatus(null);
         resetInbox();
+        const pending = error instanceof ApiError && error.code === "membership_pending";
+        setPendingMembership(pending);
         setFailure(
-          error instanceof ApiError && error.status === 401
+          pending || (error instanceof ApiError && error.status === 401)
             ? ""
             : error instanceof Error
               ? error.message
@@ -931,6 +1005,7 @@ export default function Portal() {
       setStatus(null);
       resetInbox();
       setFailure("");
+      setPendingMembership(false);
       setView("dashboard");
     } catch (error) {
       setFailure(error instanceof Error ? error.message : "Sign-out failed.");
@@ -945,6 +1020,8 @@ export default function Portal() {
         </p>
       </AuthCard>
     );
+  if (!status && pendingMembership && !failure)
+    return <MembershipPending back={signOut} />;
   if (!status && failure)
     return (
       <AuthCard title="Portal unavailable">
@@ -961,7 +1038,7 @@ export default function Portal() {
         </div>
       </AuthCard>
     );
-  if (!status) return demoMode ? <SimpleLogin refresh={recheck} /> : <EmailLogin refresh={recheck} />;
+  if (!status) return demoMode ? <SimpleLogin refresh={recheck} /> : <PortalLogin refresh={recheck} />;
   if (!status.unlocked)
     return (
       <AuthCard

@@ -263,18 +263,35 @@ export async function portalAction(
     }
     case "link-account": {
       requirePermission(user, "members.invite", true);
-      const accountId = selection(input, "account");
-      if (!accountId) throw new RequestError("Select the Supabase Auth user.");
-      const { data: authUser, error } =
-        await db.auth.admin.getUserById(accountId);
-      if (error || !authUser.user?.email)
-        throw new RequestError(
-          "Create the approved email identity in Supabase Auth first.",
-        );
+      const memberId = uuid(note(input, "member", 36));
+      const account = note(input, "account", 254);
+      let accountId: string;
+      if (account.includes("@")) {
+        const email = account.toLowerCase();
+        const member = result(await db.from("members").select("email").eq("id", memberId).maybeSingle());
+        if (member?.email?.trim().toLowerCase() !== email)
+          throw new RequestError("The email must match the selected member's record.");
+        const matches: string[] = [];
+        const perPage = 100;
+        for (let page = 1; ; page++) {
+          const { data, error } = await db.auth.admin.listUsers({ page, perPage });
+          if (error) throw new RequestError("Could not look up the registered account. Try again.", 502);
+          matches.push(...data.users.filter((authUser) => authUser.email?.toLowerCase() === email).map((authUser) => authUser.id));
+          if (matches.length > 1 || data.users.length < perPage) break;
+        }
+        if (matches.length !== 1)
+          throw new RequestError(matches.length ? "More than one account matches. Use the approved account's user ID." : "No registered account matches that email.");
+        accountId = matches[0];
+      } else {
+        accountId = uuid(account);
+        const { data: authUser, error } = await db.auth.admin.getUserById(accountId);
+        if (error || !authUser.user?.email)
+          throw new RequestError("The registered account could not be found.");
+      }
       result(
         await db.rpc("chms_link_account", {
           p_actor: id,
-          p_member: selection(input, "member"),
+          p_member: memberId,
           p_account: accountId,
         }),
       );

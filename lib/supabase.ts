@@ -25,6 +25,13 @@ export async function authClient() {
   });
 }
 
+export function transientAuthClient() {
+  const { url, key } = config();
+  return createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
+}
+
 export function database() {
   const { url } = config();
   const secret = process.env.SUPABASE_SERVICE_ROLE_KEY;

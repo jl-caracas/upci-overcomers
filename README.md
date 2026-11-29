@@ -4,10 +4,10 @@ Next.js frontend for the Overcomers prototype and the Supabase CHMS V4 database.
 
 ## Set up the existing Supabase project
 
-1. Keep the four installed V4 migrations. Run [005_nextjs_portal.sql](supabase/005_nextjs_portal.sql) once in the same project. It adds server-only functions for atomic finance and organization changes and for reading the existing private views. It does not drop or recreate V4 tables.
+1. Keep the four installed V4 migrations. Run [005_nextjs_portal.sql](supabase/005_nextjs_portal.sql) once in the same project if it has not been applied, then run [006_giving_analytics.sql](supabase/006_giving_analytics.sql). These migrations add server-only portal functions and leave existing records intact.
 2. Keep your existing Supabase URL and public key in `.env.local`. Add the project’s **server-only** service-role key as `SUPABASE_SERVICE_ROLE_KEY`, and a stable random secret as `CHMS_PIN_PEPPER`. Generate the PIN secret with `openssl rand -hex 32`. Do not rotate it casually because the PIN verifiers are derived using that secret. The same environment variables are needed for a Vercel deployment.
-3. In Supabase Auth, enable email sign-in. Configure the Magic Link email template to show `{{ .Token }}` so pre-created users receive a code they can enter in the portal. The portal requests OTP with automatic user creation disabled. For a defense demo, use fictional members and email inboxes that you control.
-4. Link each Auth user ID to its church member in `member_accounts` and assign the `member` system role. Add the appropriate administrative role separately. The first Super Administrator needs to be linked and assigned in Supabase. Once signed in, a Membership Administrator or Super Administrator can link other existing Auth identities through **Member management**. A Super Administrator can assign ordinary roles through **Security & roles**. Pastor is a church position and grants booking review through the existing database rules.
+3. In Supabase Auth, enable the email provider and **Allow new users to sign up**. For the prototype, turn off **Confirm Email** so password registration can start a session immediately. Existing users can still request a sign-in code if the Magic Link template includes `{{ .Token }}`. The portal requests sign-in codes with automatic user creation disabled.
+4. New registrations wait for membership approval. Once signed in, a Membership Administrator or Super Administrator can use **Member Management → Approve a registered account** to link the Auth identity to a member by matching email or user ID. Verify the registrant’s identity before approving. The link assigns the `member` role. Bootstrap the first Super Administrator in Supabase and assign other administrative roles separately through **Security & roles**. Pastor is a church position and grants booking review through the existing database rules.
 
 The Supabase service key and PIN pepper belong in local or deployment secrets. The project archive does not contain either value.
 
@@ -19,6 +19,8 @@ npm run dev
 ```
 
 Open [localhost:3000](http://localhost:3000). If applying this version to your original project, copy in the application files and `supabase/` directory while keeping your existing `.env.local` and repository history.
+
+For quick sign-in with the seeded demo accounts, set `DEMO_MODE=true` in `.env.local`, run `npm run dev -- --hostname 127.0.0.1`, and open [the local portal](http://127.0.0.1:3000/portal).
 
 ## Check the workflows
 

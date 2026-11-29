@@ -2,12 +2,14 @@ import { promisify } from "node:util";
 import { randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { defenseAccounts } from "./defense";
+import { demoAccounts, localDemoEnabled } from "./demo-login";
 import { authClient, database } from "./supabase";
 
 export class RequestError extends Error {
   constructor(
     message: string,
     public status = 400,
+    public code?: string,
   ) {
     super(message);
   }
@@ -48,10 +50,11 @@ export function result<T>({
   return data;
 }
 
-async function demoIdentity(requestUrl?: URL) {
+async function demoIdentity() {
   const jar = await cookies();
   const email = jar.get("demo_email")?.value;
-  if (!email) throw new RequestError("Please sign in.", 401);
+  if (!email || !demoAccounts.some((account) => account.email === email))
+    throw new RequestError("Please sign in.", 401);
 
   const db = database();
   const memberResult = await db
@@ -132,8 +135,8 @@ export async function identity(
   existingAuth?: Awaited<ReturnType<typeof authClient>>,
   requestUrl?: URL,
 ) {
-  if (process.env.DEMO_MODE === "true") {
-    return await demoIdentity(requestUrl);
+  if (!existingAuth && localDemoEnabled(requestUrl)) {
+    return await demoIdentity();
   }
   const auth = existingAuth ?? (await authClient());
   const { data: user, error } = await auth.auth.getUser();
@@ -159,7 +162,9 @@ export async function identity(
       .eq("id", id)
       .maybeSingle(),
   );
-  if (account?.account_status !== "active")
+  if (!account)
+    throw new RequestError("Waiting for membership approval.", 403, "membership_pending");
+  if (account.account_status !== "active")
     throw new RequestError(
       "This account has not been approved for portal access.",
       403,
@@ -297,7 +302,6 @@ async function pinHash(pin: string, salt: string) {
 }
 
 export async function unlock(user: Identity, pin: string) {
-  if (process.env.DEMO_MODE === "true") return;
   if (!/^\d{6}$/.test(pin)) throw new RequestError("Enter a six-digit PIN.");
   const { db, id, credential } = user;
   const now = new Date();
