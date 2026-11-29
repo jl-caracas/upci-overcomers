@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import {
   identity,
@@ -12,6 +12,7 @@ import { portalData, receiptBucket, siteKeys } from "@/lib/portal-data";
 import { defenseAccounts, defenseOptions } from "@/lib/defense";
 import { demoAccounts, demoPassword, localDemoEnabled } from "@/lib/demo-login";
 import { authClient, database, transientAuthClient } from "@/lib/supabase";
+import { addPushDevice, deliverPendingPushes, deviceNotificationKey, removePushDevice, sendDeviceWelcome } from "@/lib/web-push";
 
 const privateHeaders = {
   "Cache-Control": "private, no-store",
@@ -78,6 +79,10 @@ export async function GET(request: NextRequest, context: Context) {
     }
     if (!user.unlocked)
       throw new RequestError("Unlock your portal with your PIN.", 423);
+    if (operation === "push-settings") {
+      requirePermission(user, "notifications.read_self");
+      return json({ publicKey: await deviceNotificationKey(user.db) });
+    }
     if (operation === "receipt") {
       const contribution = uuid(request.nextUrl.searchParams.get("id") || "");
       const canReview =
@@ -315,6 +320,16 @@ export async function POST(request: NextRequest, context: Context) {
     }
     if (!user.unlocked)
       throw new RequestError("Unlock your portal with your PIN.", 423);
+    if (operation === "enable-device-notifications" || operation === "disable-device-notifications") {
+      requirePermission(user, "notifications.read_self");
+      if (operation === "enable-device-notifications") {
+        const device = await addPushDevice(user, input);
+        after(() => sendDeviceWelcome(user.db, device));
+      } else {
+        await removePushDevice(user, input);
+      }
+      return json({ ok: true });
+    }
     if (operation === "mfa-start") {
       const { data, error } = await user.auth!.auth.mfa.listFactors();
       if (error)
@@ -384,6 +399,8 @@ export async function POST(request: NextRequest, context: Context) {
       return json({ ok: true });
     }
     await portalAction(user, operation, input);
+    if (["record-giving", "upload-receipt", "review-receipt"].includes(operation))
+      after(() => deliverPendingPushes(user.db));
     return json({ ok: true });
   } catch (error) {
     return failure(error);

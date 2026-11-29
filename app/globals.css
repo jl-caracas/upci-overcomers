@@ -481,6 +481,18 @@ a:focus-visible {
 .notification-panel-status {
   padding: 14px;
 }
+.portal-install-dialog {
+  width: min(25rem, calc(100vw - 32px));
+  margin: auto;
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  background: var(--white);
+}
+.portal-install-dialog::backdrop {
+  background: #15151b66;
+}
 .user-chip {
   font-size: 12px;
   color: var(--muted);

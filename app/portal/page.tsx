@@ -2,6 +2,8 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { InstallAppButton } from "../pwa";
+import { DeviceNotifications, disableDeviceNotifications } from "./device-notifications";
 import { demoAccounts, demoPassword } from "@/lib/demo-login";
 import {
   type ComponentProps,
@@ -88,9 +90,7 @@ function AuthCard({
     <main className="auth-screen">
       <section className="card login-panel stack">
         <Link href="/" className="public-brand">
-          <span className="brand-mark" aria-hidden="true">
-            ✝
-          </span>
+          <Image className="brand-mark" src="/overcomers/app-icon-192.png" alt="" width={38} height={38} />
           Overcomers Church
         </Link>
         <h1 className="page-title">{title}</h1>
@@ -952,6 +952,12 @@ export default function Portal() {
         if (controller.signal.aborted) return;
         setInbox(data);
         setInboxError("");
+        const url = new URL(window.location.href);
+        if (url.searchParams.get("inbox") === "1") {
+          setInboxOpen(true);
+          url.searchParams.delete("inbox");
+          window.history.replaceState(null, "", url);
+        }
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && [401, 423].includes(error.status)) recheck();
@@ -966,6 +972,22 @@ export default function Portal() {
       window.clearTimeout(timer);
     };
   }, [canReadNotifications, inboxRevision, recheck]);
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    function openFromNotification(event: MessageEvent) {
+      if (event.data !== "open-notifications") return;
+      if (canReadNotifications) {
+        setInboxOpen(true);
+        setInboxRevision((revision) => revision + 1);
+      } else {
+        const url = new URL(window.location.href);
+        url.searchParams.set("inbox", "1");
+        window.history.replaceState(null, "", url);
+      }
+    }
+    navigator.serviceWorker.addEventListener("message", openFromNotification);
+    return () => navigator.serviceWorker.removeEventListener("message", openFromNotification);
+  }, [canReadNotifications]);
   useEffect(() => {
     if (!inboxOpen) return;
     function closeOutside(event: PointerEvent) {
@@ -1001,6 +1023,7 @@ export default function Portal() {
   }
   async function signOut() {
     try {
+      if (canReadNotifications) await disableDeviceNotifications().catch(() => {});
       await api("sign-out", new FormData());
       setStatus(null);
       resetInbox();
@@ -1097,9 +1120,7 @@ export default function Portal() {
       )}
       <aside className={"sidebar" + (menu ? " open" : "")}>
         <Link href="/" className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            ✝
-          </span>
+          <Image className="brand-mark" src="/overcomers/app-icon-192.png" alt="" width={38} height={38} />
           <div>
             <div className="brand-name">Overcomers</div>
             <div className="brand-sub">Church management</div>
@@ -1198,6 +1219,7 @@ export default function Portal() {
                   {unreadCount > 0 && <span className="notification-dot" aria-hidden="true" />}
                 </button>
                 <div id={inboxId} className="notification-panel" hidden={!inboxOpen}>
+                  {inboxOpen && <DeviceNotifications />}
                   {inbox && <Notifications data={inbox} refresh={refreshInbox} />}
                   {inboxError ? (
                     <div className="notification-panel-status stack-sm">
@@ -1210,6 +1232,7 @@ export default function Portal() {
                 </div>
               </div>
             )}
+            <InstallAppButton />
             <span className="user-chip">{status.name}</span>
           </div>
         </header>
