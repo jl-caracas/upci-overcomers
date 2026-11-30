@@ -302,7 +302,6 @@ export async function portalAction(
       const memberId = selection(input, "member");
       const positionId = selection(input, "position");
       const operation = choice(input, "operation", ["assign", "remove"]);
-      // Pastor position confers reservation decision authority.
       const position = result(
         await db
           .from("church_positions")
@@ -407,12 +406,22 @@ export async function portalAction(
       );
       return;
     }
-    case "create-fee":
+    case "create-fee": {
       requirePermission(user, "finance.event_fees");
+      const fee = {
+        p_title: note(input, "title"),
+        p_amount: cents(input.get("amount")),
+      };
+      if (input.get("all_participants") === "true") {
+        const created = await db.rpc("chms_create_event_fee_for_all_members", fee);
+        if (created.error?.code === "22023")
+          throw new RequestError("There are no active members to add.", 422);
+        result(created);
+        return;
+      }
       result(
         await db.rpc("chms_create_event_fee", {
-          p_title: note(input, "title"),
-          p_amount: cents(input.get("amount")),
+          ...fee,
           p_members: input
             .getAll("participants")
             .map((value) => uuid(String(value))),
@@ -420,6 +429,7 @@ export async function portalAction(
         }),
       );
       return;
+    }
     case "upload-receipt": {
       requirePermission(user, "giving.receipt_upload");
       const contribution = selection(input, "id");

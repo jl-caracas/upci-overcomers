@@ -5,6 +5,7 @@ import Link from "next/link";
 import { InstallAppButton } from "../pwa";
 import { DeviceNotifications, disableDeviceNotifications } from "./device-notifications";
 import { demoAccounts, demoPassword } from "@/lib/demo-login";
+import { Backups } from "./backup";
 import {
   type ComponentProps,
   type FormEvent,
@@ -75,7 +76,67 @@ const navigationGroups: { key: string; label: string; modules: Module[] }[] = [
   },
 ];
 const modules = navigationGroups.flatMap((group) => group.modules);
-type SectionProps = { view: string; status: Status; recheck: () => void; initialPrayer?: boolean };
+const sectionFreshFor = 30_000;
+const sectionCacheLimit = 24;
+type SectionEntry = { data: unknown; loadedAt: number };
+type SectionCache = { revision: number; entries: Map<string, SectionEntry> };
+type SectionLoader = {
+  recheck: () => void;
+  cache: SectionCache;
+  saveSection: (path: string, revision: number, entry: SectionEntry | null) => void;
+};
+type SectionProps = SectionLoader & {
+  view: string;
+  status: Status;
+  initialPrayer?: boolean;
+  refresh: () => void;
+};
+
+function fetchSection(path: string, signal: AbortSignal) {
+  return api<unknown>(path, undefined, signal);
+}
+
+function useSectionLoad(
+  path: string,
+  { cache, saveSection, recheck }: SectionLoader,
+  load: (path: string, signal: AbortSignal) => Promise<unknown>,
+  delay = 0,
+) {
+  const [failure, setFailure] = useState<{ path: string; revision: number; message: string }>();
+  const { revision } = cache;
+  const cached = cache.entries.get(path);
+  const error = failure?.path === path && failure.revision === revision ? failure.message : "";
+
+  useEffect(() => {
+    if (error || (cached && Date.now() - cached.loadedAt < sectionFreshFor)) return;
+    const controller = new AbortController();
+    const request = async () => {
+      try {
+        const data = await load(path, controller.signal);
+        if (!controller.signal.aborted) saveSection(path, revision, { data, loadedAt: Date.now() });
+      } catch (reason) {
+        if (controller.signal.aborted) return;
+        setFailure({
+          path,
+          revision,
+          message: reason instanceof Error ? reason.message : "The section could not be loaded.",
+        });
+        if (reason instanceof ApiError) {
+          if ([401, 403, 423].includes(reason.status)) saveSection(path, revision, null);
+          if ([401, 423].includes(reason.status)) recheck();
+        }
+      }
+    };
+    const timer = delay ? window.setTimeout(request, delay) : undefined;
+    if (!delay) void request();
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [path, cached, error, recheck, revision, saveSection, load, delay]);
+
+  return { cached, error };
+}
 
 function AuthCard({
   title,
@@ -372,44 +433,50 @@ function EmailLogin({ refresh, back }: { refresh: () => void; back: () => void }
   );
 }
 
+type DashboardOverview = {
+  announcements: { id: string; title: string; content: string; event_date: string | null }[];
+  events: { id: string; title: string; description?: string; starts_at?: string; event_date?: string }[];
+  giving: { status: string; amount_cents: number }[];
+  members: { id: string; first_name: string; last_name: string }[];
+};
+const emptyOverview: DashboardOverview = { announcements: [], events: [], giving: [], members: [] };
+
+async function fetchOverview(path: string, signal: AbortSignal): Promise<DashboardOverview> {
+  const read = <T,>(endpoint: string) => api<T>(endpoint, undefined, signal).catch((error) => {
+    if (error instanceof ApiError && [401, 423].includes(error.status)) throw error;
+    return null;
+  });
+  const query = path.split("?")[1];
+  const [announcements, calendar, giving, members] = await Promise.all([
+    read<{ rows: DashboardOverview["announcements"] }>("announcements"),
+    read<{ events: DashboardOverview["events"] }>(`calendar?${query}`),
+    read<{ rows: DashboardOverview["giving"] }>("giving?view=overview"),
+    read<{ people: DashboardOverview["members"] }>("directory?page=1"),
+  ]);
+  return {
+    announcements: announcements?.rows || [],
+    events: calendar?.events || [],
+    giving: giving?.rows || [],
+    members: members?.people || [],
+  };
+}
+
 function Dashboard({
   available,
   navigate,
   inbox,
   openNotifications,
-}: {
+  ...loader
+}: SectionLoader & {
   available: Module[];
   navigate: (view: string) => void;
   inbox: NotificationInbox | null;
   openNotifications?: () => void;
 }) {
-  type DashboardOverview = {
-    announcements: { id: string; title: string; content: string; event_date: string | null }[];
-    events: { id: string; title: string; description?: string; starts_at?: string; event_date?: string }[];
-    giving: { status: string; amount_cents: number }[];
-    members: { id: string; first_name: string; last_name: string }[];
-  };
-  const [overview, setOverview] = useState<DashboardOverview>({ announcements: [], events: [], giving: [], members: [] });
-
-  useEffect(() => {
-    let active = true;
-    const read = <T,>(path: string) => api<T>(path).catch(() => null);
-    Promise.all([
-      read<{ rows: DashboardOverview["announcements"] }>("announcements"),
-      read<{ events: DashboardOverview["events"]; reservations: unknown[]; announcements: unknown[]; birthdays: unknown[] }>(`calendar?month=${new Date().getMonth() + 1}&year=${new Date().getFullYear()}`),
-      read<{ rows: DashboardOverview["giving"] }>("giving?view=overview"),
-      read<{ people: DashboardOverview["members"] }>("directory?page=1"),
-    ]).then(([announcements, calendar, giving, members]) => {
-      if (!active) return;
-      setOverview({
-        announcements: announcements?.rows || [],
-        events: calendar?.events || [],
-        giving: giving?.rows || [],
-        members: members?.people || [],
-      });
-    });
-    return () => { active = false; };
-  }, []);
+  const today = localDate();
+  const path = `dashboard?month=${Number(today.slice(5, 7))}&year=${today.slice(0, 4)}`;
+  const { cached } = useSectionLoad(path, loader, fetchOverview);
+  const overview = (cached?.data as DashboardOverview | undefined) ?? emptyOverview;
 
   const verifiedGiving = overview.giving
     .filter((row) => row.status === "verified")
@@ -517,6 +584,7 @@ function SiteEditor({
 }
 
 type SecurityData = {
+  backup: { database: boolean } | null;
   accounts: {
     id: string;
     account_status: string;
@@ -541,8 +609,10 @@ function Security({
 }) {
   return (
     <div className="stack">
+      {data.backup && <Backups database={data.backup.database} onDone={refresh} />}
       <Card title="Linked accounts and roles">
         <Table
+          label="Linked accounts and roles"
           columns={["Member", "Account status", "Roles"]}
           rows={data.accounts.map((row) => [
             person(row.members),
@@ -592,6 +662,7 @@ function Security({
       </Card>
       <Card title="Audit trail">
         <Table
+          label="Audit trail"
           columns={["Time", "Action", "Entity", "Record"]}
           rows={data.audit.map((row) => [
             dateLabel(row.created_at),
@@ -605,10 +676,8 @@ function Security({
   );
 }
 
-function Section({ view, status, recheck, initialPrayer }: SectionProps) {
-  const [data, setData] = useState<unknown>();
-  const [error, setError] = useState("");
-  const [revision, setRevision] = useState(0);
+function Section({ view, status, initialPrayer, refresh, ...loader }: SectionProps) {
+  const [lastLoaded, setLastLoaded] = useState<{ path: string; entry: SectionEntry; status: Status }>();
   const [page, setPage] = useState(1);
   const [directoryFilters, setDirectoryFilters] = useState<DirectoryFilters>({
     search: "",
@@ -616,10 +685,8 @@ function Section({ view, status, recheck, initialPrayer }: SectionProps) {
     department: "",
     weekday: initialPrayer ? "assigned" : "",
   });
-  const [loadedQuery, setLoadedQuery] = useState("");
   const [month, setMonth] = useState(Number(localDate().slice(5, 7)));
   const [year, setYear] = useState(localDate().slice(0, 4));
-  const refresh = () => setRevision((value) => value + 1);
   const currentModule = modules.find((item) => item.key === view);
   const query = new URLSearchParams({
     page: String(page),
@@ -627,33 +694,13 @@ function Section({ view, status, recheck, initialPrayer }: SectionProps) {
     year,
     ...(view === "directory" ? directoryFilters : {}),
   }).toString();
-  useEffect(() => {
-    const controller = new AbortController();
-    const load = () => api<unknown>(view + "?" + query, undefined, controller.signal)
-      .then((response) => {
-        if (controller.signal.aborted) return;
-        setData(response);
-        setLoadedQuery(query);
-        setError("");
-      })
-      .catch((reason) => {
-        if (controller.signal.aborted) return;
-        if (reason instanceof ApiError && [401, 423].includes(reason.status))
-          recheck();
-        else
-          setError(
-            reason instanceof Error
-              ? reason.message
-              : "The section could not be loaded.",
-          );
-      });
-    const timer = view === "directory" ? window.setTimeout(load, 180) : undefined;
-    if (view !== "directory") void load();
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [view, query, recheck, revision]);
+  const path = view + "?" + query;
+  const { cached, error } = useSectionLoad(path, loader, fetchSection, view === "directory" ? 180 : 0);
+  if (cached && (cached !== lastLoaded?.entry || status !== lastLoaded.status)) {
+    setLastLoaded({ path, entry: cached, status });
+  }
+  const previous = lastLoaded?.status === status ? lastLoaded : undefined;
+  const data = (cached ?? previous?.entry)?.data;
   if (error)
     return (
       <Card title="Section unavailable">
@@ -708,7 +755,7 @@ function Section({ view, status, recheck, initialPrayer }: SectionProps) {
             setDirectoryFilters(value);
             setPage(1);
           }}
-          loading={loadedQuery !== query}
+          loading={!cached && previous?.path !== path}
         />
       );
       break;
@@ -765,6 +812,7 @@ export default function Portal() {
   const [failure, setFailure] = useState("");
   const [pendingMembership, setPendingMembership] = useState(false);
   const [view, setView] = useState("dashboard");
+  const [sectionCache, setSectionCache] = useState<SectionCache>(() => ({ revision: 0, entries: new Map() }));
   const [menu, setMenu] = useState(false);
   const [inbox, setInbox] = useState<NotificationInbox | null>(null);
   const [inboxError, setInboxError] = useState("");
@@ -772,12 +820,27 @@ export default function Portal() {
   const [inboxOpen, setInboxOpen] = useState(false);
   const [inboxRevision, setInboxRevision] = useState(0);
   const inboxId = useId();
+  const statusRequest = useRef<AbortController>(null);
   const inboxRequest = useRef<AbortController>(null);
   const seenInboxRows = useRef(new Set<string>());
   const inboxDisclosure = useRef<HTMLDivElement>(null);
   const bell = useRef<HTMLButtonElement>(null);
   const canReadNotifications = Boolean(status?.unlocked &&
     status.permissions.includes("notifications.read_self"));
+  const refreshSections = useCallback(() => {
+    setSectionCache(({ revision }) => ({ revision: revision + 1, entries: new Map() }));
+  }, []);
+  const saveSection = useCallback((path: string, revision: number, entry: SectionEntry | null) => {
+    setSectionCache((current) => {
+      if (current.revision !== revision) return current;
+      const entries = new Map(current.entries);
+      entries.delete(path);
+      if (entry) entries.set(path, entry);
+      const oldest = entries.keys().next().value;
+      if (entries.size > sectionCacheLimit && oldest !== undefined) entries.delete(oldest);
+      return { revision, entries };
+    });
+  }, []);
   const resetInbox = useCallback(() => {
     inboxRequest.current?.abort();
     seenInboxRows.current.clear();
@@ -787,8 +850,13 @@ export default function Portal() {
     setInboxOpen(false);
   }, []);
   const recheck = useCallback(() => {
-    api<Status>("status")
+    statusRequest.current?.abort();
+    const controller = new AbortController();
+    statusRequest.current = controller;
+    api<Status>("status", undefined, controller.signal)
       .then((value) => {
+        if (controller.signal.aborted) return;
+        refreshSections();
         if (!value.unlocked || !value.permissions.includes("notifications.read_self")) {
           resetInbox();
         }
@@ -797,6 +865,8 @@ export default function Portal() {
         setPendingMembership(false);
       })
       .catch((error) => {
+        if (controller.signal.aborted) return;
+        refreshSections();
         setStatus(null);
         resetInbox();
         const pending = error instanceof ApiError && error.code === "membership_pending";
@@ -809,7 +879,7 @@ export default function Portal() {
               : "Portal unavailable.",
         );
       });
-  }, [resetInbox]);
+  }, [refreshSections, resetInbox]);
   useEffect(() => {
     recheck();
     const controller = new AbortController();
@@ -820,7 +890,10 @@ export default function Portal() {
       .catch(() => {
         if (!controller.signal.aborted) setDemoMode(false);
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      statusRequest.current?.abort();
+    };
   }, [recheck]);
   useEffect(() => {
     if (!canReadNotifications) return;
@@ -928,7 +1001,9 @@ export default function Portal() {
     try {
       if (canReadNotifications) await disableDeviceNotifications().catch(() => {});
       await api("sign-out", new FormData());
+      statusRequest.current?.abort();
       setStatus(null);
+      refreshSections();
       resetInbox();
       setFailure("");
       setPendingMembership(false);
@@ -1003,7 +1078,8 @@ export default function Portal() {
       ...group,
       modules: group.modules.filter(
         (module) =>
-          !module.permission || status.permissions.includes(module.permission),
+          !module.permission || status.permissions.includes(module.permission) ||
+          (module.key === "reservations" && status.permissions.includes("reservation.approve")),
       ),
     }))
     .filter((group) => group.modules.length > 0);
@@ -1166,6 +1242,9 @@ export default function Portal() {
               navigate={navigate}
               inbox={canReadNotifications ? inbox : null}
               openNotifications={canReadNotifications ? openInbox : undefined}
+              recheck={recheck}
+              cache={sectionCache}
+              saveSection={saveSection}
             />
           ) : (
             <Section
@@ -1174,6 +1253,9 @@ export default function Portal() {
               initialPrayer={view === "prayer"}
               status={status}
               recheck={recheck}
+              cache={sectionCache}
+              saveSection={saveSection}
+              refresh={refreshSections}
             />
           )}
         </main>

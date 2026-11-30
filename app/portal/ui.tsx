@@ -101,18 +101,36 @@ export function Card({
   );
 }
 
+export function ScrollRegion({
+  label,
+  className,
+  children,
+}: {
+  label: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={className ? `portal-scroll ${className}` : "portal-scroll"} role="region" aria-label={label} tabIndex={0}>
+      {children}
+    </div>
+  );
+}
+
 export function Table({
+  label,
   columns,
   rows,
   empty = "No records yet.",
 }: {
+  label: string;
   columns: string[];
   rows: ReactNode[][];
   empty?: string;
 }) {
   if (!rows.length) return <p className="muted">{empty}</p>;
   return (
-    <div className="table-wrap">
+    <ScrollRegion label={label} className="table-wrap">
       <table>
         <thead>
           <tr>
@@ -133,7 +151,7 @@ export function Table({
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollRegion>
   );
 }
 
@@ -193,6 +211,7 @@ export function MemberPicker({
   required = true,
   emptyLabel,
   multiple = false,
+  allOptionName,
   initialValue,
   initialQuery,
   onChange,
@@ -203,6 +222,7 @@ export function MemberPicker({
   required?: boolean;
   emptyLabel?: string;
   multiple?: boolean;
+  allOptionName?: string;
   initialValue?: string;
   initialQuery?: string;
   onChange?: (value: string) => void;
@@ -210,6 +230,7 @@ export function MemberPicker({
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const [values, setValues] = useState<string[]>(initialValue ? [initialValue] : []);
+  const [includeAll, setIncludeAll] = useState(false);
   const [query, setQuery] = useState<string | null>(initialQuery || null);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -229,7 +250,7 @@ export function MemberPicker({
       ? [["", emptyLabel], ...matches]
       : matches;
   const committed = multiple || query === null ? selected : [];
-  const needsChoice = !committed.length &&
+  const needsChoice = !includeAll && !committed.length &&
     (required || (!multiple && (Boolean(query?.trim()) || selected.length > 0)));
   const activeId = open && choices[active] ? `${id}-option-${active}` : undefined;
 
@@ -241,6 +262,7 @@ export function MemberPicker({
     const form = input.current?.form;
     const reset = () => {
       setValues([]);
+      setIncludeAll(false);
       setQuery(null);
       setOpen(false);
       setActive(-1);
@@ -303,8 +325,25 @@ export function MemberPicker({
       }
     }}>
       <label htmlFor={id}>{label}</label>
-      {multiple && selected.length > 0 && (
-        <div className="member-picker-selected">
+      {multiple && allOptionName && (
+        <label className={"checkline" + (includeAll ? " checked" : "")}>
+          <input
+            type="checkbox"
+            name={allOptionName}
+            value="true"
+            checked={includeAll}
+            onChange={(event) => {
+              setIncludeAll(event.target.checked);
+              setQuery(null);
+              setOpen(false);
+              setActive(-1);
+            }}
+          />
+          All members
+        </label>
+      )}
+      {!includeAll && multiple && selected.length > 0 && (
+        <ScrollRegion label={`${label} selected`} className="member-picker-selected">
           {selected.map(([value, title]) => (
             <button
               className="member-picker-chip"
@@ -319,7 +358,7 @@ export function MemberPicker({
               {title} <span aria-hidden="true">×</span>
             </button>
           ))}
-        </div>
+        </ScrollRegion>
       )}
       <div className="member-picker-control">
         <input
@@ -331,7 +370,8 @@ export function MemberPicker({
           aria-expanded={open}
           aria-controls={`${id}-options`}
           aria-activedescendant={activeId}
-          aria-required={required}
+          aria-required={required && !includeAll}
+          disabled={includeAll}
           placeholder={emptyLabel && !required ? `${emptyLabel} or search by name` : "Search by name"}
           value={query ?? (multiple ? "" : selected[0]?.[1] ?? "")}
           onFocus={(event) => {
@@ -367,7 +407,9 @@ export function MemberPicker({
           {open && choices.length === 0 && <p role="status">No matching members.</p>}
         </div>
       </div>
-      {committed.map(([value]) => <input key={value} type="hidden" name={name} value={value} />)}
+      {!includeAll && committed.map(([value]) => (
+        <input key={value} type="hidden" name={name} value={value} />
+      ))}
     </div>
   );
 }

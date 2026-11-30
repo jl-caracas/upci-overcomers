@@ -262,14 +262,16 @@ export async function identity(
 
 export type Identity = Awaited<ReturnType<typeof identity>>;
 
+export function canCreateBackup(user: Identity) {
+  return Boolean(user.auth && user.unlocked && !user.inDefenseSession &&
+    user.roles.includes("super_admin") && user.permissions.includes("security.roles"));
+}
+
 export function requirePermission(
   user: Identity,
   permission: string,
 ) {
-  const allowed =
-    user.permissions.includes(permission) ||
-    (permission === "reservation.approve" && user.pastor);
-  if (!allowed)
+  if (!user.permissions.includes(permission))
     throw new RequestError(
       "Your account does not have access to this feature.",
       403,

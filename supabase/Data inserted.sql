@@ -1,12 +1,11 @@
 -- UPCI Overcomers Church Management System V4 | Defense demo seed
 -- 1. Open the SQL Editor in your fictional-data demo Supabase project.
--- 2. Run the full file after migrations 001–004 are installed. The Next.js
---    portal still needs migration 005 if its server functions are not installed.
+-- 2. Run the full file after migrations 001–009 are installed.
 -- 3. Save the six email/password pairs in the final result privately.
 --    The passwords are generated only when accounts are first created.
 --    On a rerun, a blank password means the original password is still in place.
 --
--- Media Leader receives Member + Media Administrator + Membership Administrator.
+-- Media Leader receives Member, Media Administrator, Membership Administrator, and Reservation Manager.
 -- Finance Administrator receives Member + Finance Administrator.
 -- The other accounts receive the base Member role and their named role.
 -- Roles and permissions are assigned per account; the permission catalog stays intact.
@@ -50,11 +49,11 @@ BEGIN
      OR to_regclass('public.event_fee_obligations') IS NULL
      OR (SELECT count(*) FROM public.system_roles
          WHERE code IN ('member', 'church_leader', 'membership_admin',
-                        'finance_admin', 'media_admin', 'super_admin')) <> 6
+                        'finance_admin', 'media_admin', 'super_admin', 'reservation_manager')) <> 7
      OR (SELECT count(*) FROM public.contribution_types
          WHERE active AND code IN ('tithes', 'offering', 'pledge',
                                    'special_pledge', 'event_fee')) <> 5 THEN
-    RAISE EXCEPTION 'Install the Overcomers V4 schema and active reference data from migrations 001–004 before seeding.';
+    RAISE EXCEPTION 'Install the Overcomers V4 schema and active reference data through migration 009 before seeding.';
   END IF;
 
   FOR demo IN
@@ -144,6 +143,7 @@ BEGIN
       SELECT 'member' AS role_code
       UNION SELECT demo.role_code
       UNION SELECT 'membership_admin' WHERE demo.slug = 'media'
+      UNION SELECT 'reservation_manager' WHERE demo.slug = 'media'
     ) AS wanted
     ON CONFLICT (account_id, role_code) WHERE ended_at IS NULL DO NOTHING;
 

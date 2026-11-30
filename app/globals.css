@@ -1257,6 +1257,8 @@ tbody tr:hover {
 .cal-birthdays ul {
   margin: 4px 0 0;
   padding: 0;
+  max-height: 6rem;
+  overflow-y: auto;
   list-style: none;
   overflow-wrap: anywhere;
   font-size: 11px;
@@ -2517,6 +2519,32 @@ tbody tr:hover {
 
 
 /* Next.js member portal */
+.portal-scroll {
+  min-width: 0;
+  max-height: min(22rem, 55dvh);
+  overflow: auto;
+  scroll-padding-block: 4px;
+}
+.portal-scroll:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: -2px;
+}
+.portal-scroll .record {
+  overflow-wrap: anywhere;
+}
+.portal-scroll.table-wrap {
+  scroll-padding-top: 2.25rem;
+}
+.portal-scroll.table-wrap th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 10px;
+  background: #fafafb;
+}
+.portal-scroll.table-wrap td {
+  padding-block: 10px;
+}
 .auth-screen {
   min-height: 100dvh;
   display: grid;
@@ -2591,6 +2619,7 @@ tbody tr:hover {
 .member-picker-selected {
   display: flex;
   flex-wrap: wrap;
+  max-height: min(7rem, 30dvh);
   gap: 6px;
 }
 .member-picker-chip {

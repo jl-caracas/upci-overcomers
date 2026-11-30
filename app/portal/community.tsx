@@ -14,6 +14,7 @@ import {
   person,
   type Person,
   RecordId,
+  ScrollRegion,
   Select,
   type Status,
 } from "./ui";
@@ -103,36 +104,38 @@ export function Announcements({
         }
       >
         {data.rows.length ? (
-          data.rows.map((row) => (
-            <article key={row.id} className="record stack-sm">
-              <div className="between gap8">
-                <strong>{row.title}</strong>
-                <Badge value={row.status} />
-              </div>
-              <p className="preserve-lines">{row.content}</p>
-              {row.event_date && (
-                <small className="muted">{dateLabel(row.event_date)}</small>
-              )}
-              {row.status === "pending" && data.review && (
-                <Action
-                  path="review-announcement"
-                  label="Save decision"
-                  onDone={refresh}
-                >
-                  <RecordId id={row.id} />
-                  <Select
-                    label="Decision"
-                    name="status"
-                    placeholder="Choose a decision"
-                    options={[
-                      ["published", "Publish"],
-                      ["rejected", "Reject"],
-                    ]}
-                  />
-                </Action>
-              )}
-            </article>
-          ))
+          <ScrollRegion label="Announcement records" className="stack">
+            {data.rows.map((row) => (
+              <article key={row.id} className="record stack-sm">
+                <div className="between gap8">
+                  <strong>{row.title}</strong>
+                  <Badge value={row.status} />
+                </div>
+                <p className="preserve-lines">{row.content}</p>
+                {row.event_date && (
+                  <small className="muted">{dateLabel(row.event_date)}</small>
+                )}
+                {row.status === "pending" && data.review && (
+                  <Action
+                    path="review-announcement"
+                    label="Save decision"
+                    onDone={refresh}
+                  >
+                    <RecordId id={row.id} />
+                    <Select
+                      label="Decision"
+                      name="status"
+                      placeholder="Choose a decision"
+                      options={[
+                        ["published", "Publish"],
+                        ["rejected", "Reject"],
+                      ]}
+                    />
+                  </Action>
+                )}
+              </article>
+            ))}
+          </ScrollRegion>
         ) : (
           <p className="muted">No announcements yet.</p>
         )}
@@ -144,22 +147,24 @@ export function Announcements({
 export function Reservations({
   data,
   refresh,
-}: Update & { data: { rows: Booking[]; review: boolean } }) {
+}: Update & { data: { rows: Booking[]; review: boolean; request: boolean } }) {
   return (
     <div className="stack">
-      <Card title="Request the church building">
-        <Action
-          path="request-reservation"
-          label="Send request"
-          onDone={refresh}
-        >
-          <Field label="Activity name" name="title" required maxLength={200} />
-          <Field label="Purpose">
-            <textarea name="purpose" required maxLength={1000} />
-          </Field>
-          <DateRange requiredEnd />
-        </Action>
-      </Card>
+      {data.request && (
+        <Card title="Request the church building">
+          <Action
+            path="request-reservation"
+            label="Send request"
+            onDone={refresh}
+          >
+            <Field label="Activity name" name="title" required maxLength={200} />
+            <Field label="Purpose">
+              <textarea name="purpose" required maxLength={1000} />
+            </Field>
+            <DateRange requiredEnd />
+          </Action>
+        </Card>
+      )}
       <Card
         title={
           data.review
@@ -168,46 +173,48 @@ export function Reservations({
         }
       >
         {data.rows.length ? (
-          data.rows.map((row) => (
-            <article key={row.id} className="record stack-sm">
-              <div className="between gap8">
-                <strong>{row.title}</strong>
-                <Badge value={row.status} />
-              </div>
-              <p>{row.purpose}</p>
-              <small>
-                {dateLabel(row.starts_at)} to {dateLabel(row.ends_at)}
-              </small>
-              {row.decision_note && (
-                <p className="muted">{row.decision_note}</p>
-              )}
-              {row.status === "pending" && data.review && (
-                <Action
-                  path="review-reservation"
-                  label="Save decision"
-                  onDone={refresh}
-                >
-                  <RecordId id={row.id} />
-                  <div className="form-grid">
-                    <Select
-                      label="Decision"
-                      name="status"
-                      placeholder="Choose a decision"
-                      options={[
-                        ["approved", "Approve"],
-                        ["rejected", "Reject"],
-                      ]}
-                    />
-                    <Field
-                      label="Decision note"
-                      name="decision_note"
-                      maxLength={1000}
-                    />
-                  </div>
-                </Action>
-              )}
-            </article>
-          ))
+          <ScrollRegion label="Reservation records" className="stack">
+            {data.rows.map((row) => (
+              <article key={row.id} className="record stack-sm">
+                <div className="between gap8">
+                  <strong>{row.title}</strong>
+                  <Badge value={row.status} />
+                </div>
+                <p>{row.purpose}</p>
+                <small>
+                  {dateLabel(row.starts_at)} to {dateLabel(row.ends_at)}
+                </small>
+                {row.decision_note && (
+                  <p className="muted">{row.decision_note}</p>
+                )}
+                {row.status === "pending" && data.review && (
+                  <Action
+                    path="review-reservation"
+                    label="Save decision"
+                    onDone={refresh}
+                  >
+                    <RecordId id={row.id} />
+                    <div className="form-grid">
+                      <Select
+                        label="Decision"
+                        name="status"
+                        placeholder="Choose a decision"
+                        options={[
+                          ["approved", "Approve"],
+                          ["rejected", "Reject"],
+                        ]}
+                      />
+                      <Field
+                        label="Decision note"
+                        name="decision_note"
+                        maxLength={1000}
+                      />
+                    </div>
+                  </Action>
+                )}
+              </article>
+            ))}
+          </ScrollRegion>
         ) : (
           <p className="muted">No building reservations yet.</p>
         )}
@@ -386,7 +393,7 @@ export function Calendar({
                               <path d="M12 8V6m0-2 1-2M4 20v-7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7M2 20h20M4 15c2 0 2 2 4 2s2-2 4-2 2 2 4 2 2-2 4-2" />
                             </svg>
                           </summary>
-                          <ul>
+                          <ul tabIndex={0} aria-label={`Birthdays on ${months[month - 1]} ${day}`}>
                             {birthdayNames.map((name, index) => (
                               <li key={`${name}-${index}`}>{name}</li>
                             ))}
@@ -578,30 +585,33 @@ export function Directory({
       ) : (
         <>
           <p className="muted small" role="status">{data.people.length} members shown</p>
-          <div className="member-grid">
-            {data.people.map((row) => (
-              <button
-                className="member-card"
-                key={row.id}
-                type="button"
-                aria-label={`View ${person(row)}`}
-                aria-haspopup="dialog"
-                onClick={() => setSelected(row)}
-              >
-                <span className="avatar member-avatar" aria-hidden="true">{row.first_name[0]}{row.last_name[0]}</span>
-                <span className="member-card-body">
-                  <strong>{person(row)}</strong>
-                  <span>{row.families[0] || row.departments[0]?.name || "Connected member"}</span>
-                  <span className="member-tags">
-                    {row.prayerDays.map((day) => <em key={day}>{days[day]} prayer</em>)}
-                    {row.ministries.slice(0, 2).map(({ name }) => <em key={name}>{name}</em>)}
+          {data.people.length ? (
+            <ScrollRegion key={page} label="Member search results" className="member-grid">
+              {data.people.map((row) => (
+                <button
+                  className="member-card"
+                  key={row.id}
+                  type="button"
+                  aria-label={`View ${person(row)}`}
+                  aria-haspopup="dialog"
+                  onClick={() => setSelected(row)}
+                >
+                  <span className="avatar member-avatar" aria-hidden="true">{row.first_name[0]}{row.last_name[0]}</span>
+                  <span className="member-card-body">
+                    <strong>{person(row)}</strong>
+                    <span>{row.families[0] || row.departments[0]?.name || "Connected member"}</span>
+                    <span className="member-tags">
+                      {row.prayerDays.map((day) => <em key={day}>{days[day]} prayer</em>)}
+                      {row.ministries.slice(0, 2).map(({ name }) => <em key={name}>{name}</em>)}
+                    </span>
                   </span>
-                </span>
-                <span className="icon-btn member-more" aria-hidden="true">→</span>
-              </button>
-            ))}
-          </div>
-          {!data.people.length && <p className="empty">No members match these filters.</p>}
+                  <span className="icon-btn member-more" aria-hidden="true">→</span>
+                </button>
+              ))}
+            </ScrollRegion>
+          ) : (
+            <p className="empty">No members match these filters.</p>
+          )}
         </>
       )}
       <div className="between">

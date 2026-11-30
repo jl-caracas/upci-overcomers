@@ -25,6 +25,7 @@ import {
   type Person,
   peso,
   RecordId,
+  ScrollRegion,
   Select,
   type Status,
   Table,
@@ -102,6 +103,7 @@ function Balances({ title, rows }: { title: string; rows: Balance[] }) {
   return (
     <Card title={title}>
       <Table
+        label={title}
         columns={[
           "Commitment",
           "Expected",
@@ -151,6 +153,7 @@ function GivingBreakdown({ data, today, showSpecial }: { data: GivingData; today
       </div>
       {donations ? (
         <Table
+          label="Monthly verified giving"
           columns={["Month", "Verified giving"]}
           rows={monthlyGiving(data.analytics, activeCategory, currentMonth).map(([month, amount]) => [
             monthLabel(month),
@@ -159,6 +162,7 @@ function GivingBreakdown({ data, today, showSpecial }: { data: GivingData; today
         />
       ) : (
         <Table
+          label="Pledge installments"
           columns={["Due month", "Expected amount", "Verified amount", "Status"]}
           rows={installments.map((row) => [
             <div key="due">{monthLabel(row.due_month)}<small className="muted giving-commitment">{row.title}</small></div>,
@@ -192,7 +196,7 @@ export function MyGiving({
       <GivingAnalytics days={data.analytics} today={today} />
       <details className="card giving-transactions" open={needsReceipt}>
         <summary className="card-title">Transactions &amp; receipts</summary>
-        <div className="stack">
+        <ScrollRegion label="Transactions and receipts" className="stack">
           {data.rows.length ? (
             data.rows.map((row) => (
               <article className="record stack-sm" key={row.id}>
@@ -237,7 +241,7 @@ export function MyGiving({
           ) : (
             <p className="muted">You have no recorded giving yet.</p>
           )}
-        </div>
+        </ScrollRegion>
       </details>
       {data.balances.fees.length > 0 && <Balances title="Event collections" rows={data.balances.fees} />}
     </div>
@@ -565,7 +569,13 @@ function FinanceSetup({
               step=".01"
               required
             />
-            <MemberPicker label="Participants" name="participants" options={memberOptions} multiple />
+            <MemberPicker
+              label="Participants"
+              name="participants"
+              options={memberOptions}
+              multiple
+              allOptionName="all_participants"
+            />
           </Action>
         </Card>
       )}
@@ -634,6 +644,7 @@ export function Finance({
 }) {
   const [tab, setTab] = useState("giving");
   const [filter, setFilter] = useState("all");
+  const ledgerRows = data.rows.filter((row) => filter === "all" || row.status === filter);
   const allowed = status.permissions;
   const today = localDate();
   const currentMonth = today.slice(0, 7);
@@ -728,71 +739,68 @@ export function Finance({
                 ["rejected", "Rejected"],
               ]}
             />
-            {data.rows
-              .filter((row) => filter === "all" || row.status === filter)
-              .map((row) => (
-                <details className="record" key={row.id}>
-                  <summary className="ledger-summary">
-                    <strong>
-                      {row.member_id
-                        ? person(
-                            data.people.find(
-                              (entry) => entry.id === row.member_id,
-                            ) || {
-                              first_name: "Recorded",
-                              last_name: "member",
-                            },
-                          )
-                        : "Anonymous offering"}
-                    </strong>
-                    <span>{dateLabel(row.given_on)}</span>
-                    <span>{peso(row.amount_cents)}</span>
-                    <Badge value={reversed(row) ? "reversed" : row.status} />
-                  </summary>
-                  <div className="stack-sm record-details">
-                    <p>
-                      {row.method === "gcash" ? "GCash" : "Cash"}
-                      {row.reference && " · Reference " + row.reference}
-                    </p>
-                    {row.rejection_reason && (
-                      <p className="form-error">{row.rejection_reason}</p>
-                    )}
-                    {row.current_receipt_id && (
-                      <div>
-                        <ReceiptLink id={row.id} />
-                      </div>
-                    )}
-                    {row.status === "pending_verification" &&
-                      allowed.includes("finance.verify") && (
-                        <Review row={row} refresh={refresh} />
+            {ledgerRows.length ? (
+              <ScrollRegion key={`${page}:${filter}`} label="Giving ledger entries">
+                {ledgerRows.map((row) => (
+                  <details className="record" key={row.id}>
+                    <summary className="ledger-summary">
+                      <strong>
+                        {row.member_id
+                          ? person(
+                              data.people.find(
+                                (entry) => entry.id === row.member_id,
+                              ) || {
+                                first_name: "Recorded",
+                                last_name: "member",
+                              },
+                            )
+                          : "Anonymous offering"}
+                      </strong>
+                      <span>{dateLabel(row.given_on)}</span>
+                      <span>{peso(row.amount_cents)}</span>
+                      <Badge value={reversed(row) ? "reversed" : row.status} />
+                    </summary>
+                    <div className="stack-sm record-details">
+                      <p>
+                        {row.method === "gcash" ? "GCash" : "Cash"}
+                        {row.reference && " · Reference " + row.reference}
+                      </p>
+                      {row.rejection_reason && (
+                        <p className="form-error">{row.rejection_reason}</p>
                       )}
-                    {row.status === "verified" &&
-                      !reversed(row) &&
-                      allowed.includes("finance.reverse") && (
-                        <Action
-                          path="reverse-giving"
-                          label="Reverse contribution"
-                          style="outline"
-                          onDone={refresh}
-                        >
-                          <RecordId id={row.id} />
-                          <Field
-                            label="Reason for reversal"
-                            name="reason"
-                            required
-                            minLength={5}
-                          />
-                        </Action>
+                      {row.current_receipt_id && (
+                        <div>
+                          <ReceiptLink id={row.id} />
+                        </div>
                       )}
-                  </div>
-                </details>
-              ))}
-            {!data.rows.some(
-              (row) => filter === "all" || row.status === filter,
-            ) && (
-              <p className="muted">
-                No entries match this filter on this page.
-              </p>
+                      {row.status === "pending_verification" &&
+                        allowed.includes("finance.verify") && (
+                          <Review row={row} refresh={refresh} />
+                        )}
+                      {row.status === "verified" &&
+                        !reversed(row) &&
+                        allowed.includes("finance.reverse") && (
+                          <Action
+                            path="reverse-giving"
+                            label="Reverse contribution"
+                            style="outline"
+                            onDone={refresh}
+                          >
+                            <RecordId id={row.id} />
+                            <Field
+                              label="Reason for reversal"
+                              name="reason"
+                              required
+                              minLength={5}
+                            />
+                          </Action>
+                        )}
+                    </div>
+                  </details>
+                ))}
+              </ScrollRegion>
+            ) : (
+              <p className="muted">No entries match this filter on this page.</p>
             )}
             <div className="between">
               <button
@@ -841,6 +849,7 @@ export function Finance({
                 )}
               </p>
               <Table
+                label="Quarterly verified collections"
                 columns={["Quarter", "Verified total"]}
                 rows={[0, 1, 2, 3].map((quarter) => [
                   "Q" + (quarter + 1),
@@ -862,6 +871,7 @@ export function Finance({
             </>
           )}
           <Table
+            label="Monthly verified collections"
             columns={["Month", "Category", "Verified total"]}
             rows={data.report.map((row) => [
               row.given_month.slice(0, 7),

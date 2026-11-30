@@ -1,4 +1,4 @@
-import { type Identity, RequestError, requirePermission, result } from "./chms";
+import { canCreateBackup, type Identity, RequestError, requirePermission, result } from "./chms";
 import { type GivingDay } from "./giving-analytics";
 
 export const siteKeys = [
@@ -257,8 +257,9 @@ export async function portalData(
       return { rows: result(giving), balances: result(balances), analytics };
     }
     case "reservations": {
-      requirePermission(user, "reservation.request");
-      const review = user.pastor || user.permissions.includes("reservation.approve");
+      const review = user.permissions.includes("reservation.approve");
+      const request = user.permissions.includes("reservation.request");
+      if (!review) requirePermission(user, "reservation.request");
       const list = db
         .from("reservations")
         .select("id,title,purpose,starts_at,ends_at,status,decision_note")
@@ -273,6 +274,7 @@ export async function portalData(
               )),
         ),
         review,
+        request,
       };
     }
     case "notifications": {
@@ -434,6 +436,7 @@ export async function portalData(
         roles: result(roles),
         assignments: result(assignments),
         audit: result(audit),
+        backup: canCreateBackup(user) ? { database: Boolean(process.env.CHMS_BACKUP_DATABASE_URL) } : null,
       };
     }
     default:
