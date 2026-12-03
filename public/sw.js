@@ -1,4 +1,36 @@
 /* global self, clients */
+const ocrRuntimeCache = "giving-ocr-runtime-v1";
+const ocrAssets = /^\/giving-ocr\/(?:trocr\/(?:worker\.mjs|transformers\.min\.js|ort-wasm-simd-threaded\.(?:mjs|wasm))|worker\.min\.js|eng\.traineddata\.gz|tesseract-core-(?:lstm|simd-lstm|relaxedsimd-lstm)\.wasm\.js)$/;
+
+self.addEventListener("install", (event) => {
+  event.waitUntil(self.skipWaiting());
+});
+
+self.addEventListener("activate", (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((key) => key.startsWith("giving-ocr-runtime-") && key !== ocrRuntimeCache)
+      .map((key) => caches.delete(key)));
+    await clients.claim();
+  })());
+});
+
+self.addEventListener("fetch", (event) => {
+  const url = new URL(event.request.url);
+  if (event.request.method !== "GET" || event.request.headers.has("Range") ||
+      url.origin !== self.location.origin || !ocrAssets.test(url.pathname)) return;
+  event.respondWith((async () => {
+    const cache = await caches.open(ocrRuntimeCache).catch(() => null);
+    const cached = await cache?.match(event.request);
+    if (cached) return cached;
+    const response = await fetch(event.request);
+    if (cache && response.ok && response.status === 200) {
+      event.waitUntil(cache.put(event.request, response.clone()).catch(() => {}));
+    }
+    return response;
+  })());
+});
+
 self.addEventListener("push", (event) => {
   const text = event.data?.text();
   let notification;

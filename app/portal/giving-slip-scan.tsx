@@ -4,11 +4,13 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { emptySlip, slipCategories, slipCents, type GivingSlip, type SlipField } from "./giving-slip";
 import { Field, peso } from "./ui";
+import { disposeTrOCR } from "./giving-trocr";
 
 export function GivingSlipScan({ onApply }: { onApply: (draft: GivingSlip) => void }) {
   const [photo, setPhoto] = useState("");
   const [draft, setDraft] = useState<GivingSlip>(emptySlip);
   const [progress, setProgress] = useState("");
+  const [engine, setEngine] = useState("");
   const [error, setError] = useState("");
   const [applied, setApplied] = useState(false);
   const [review, setReview] = useState<SlipField[]>([]);
@@ -25,6 +27,7 @@ export function GivingSlipScan({ onApply }: { onApply: (draft: GivingSlip) => vo
 
   useEffect(() => () => {
     activeScan.current?.abort();
+    disposeTrOCR();
     cameraRequest.current?.abort();
     cameraStream.current?.getTracks().forEach((track) => track.stop());
   }, []);
@@ -107,13 +110,14 @@ export function GivingSlipScan({ onApply }: { onApply: (draft: GivingSlip) => vo
     setReview([]);
     setConfirmed(false);
     setError("");
+    setEngine("");
     setPhoto(URL.createObjectURL(file));
     setProgress("Starting text recognition…");
     const timer = window.setTimeout(() => {
       controller.abort();
       setProgress("");
       setError("The scan took too long. Try a smaller photo or enter the values from the preview.");
-    }, 60_000);
+    }, 180_000);
     try {
       const { scanGivingSlip } = await import("./giving-slip-ocr");
       const result = await scanGivingSlip(file, controller.signal, (message) => {
@@ -122,6 +126,7 @@ export function GivingSlipScan({ onApply }: { onApply: (draft: GivingSlip) => vo
       if (!controller.signal.aborted) {
         setDraft(result.draft);
         setReview(result.review);
+        setEngine(result.engine);
       }
     } catch (reason) {
       if (!controller.signal.aborted) {
@@ -154,7 +159,7 @@ export function GivingSlipScan({ onApply }: { onApply: (draft: GivingSlip) => vo
     }}>
       <summary>Scan paper record</summary>
       <div className="stack">
-        <p className="muted">Take or choose a straight photo showing the whole giving slip. Check every value against the paper, especially handwritten amounts.</p>
+        <p className="muted">Take or choose a straight photo showing the whole giving slip. The first scan downloads the handwriting model. Photos stay on this device. Check the scanned values against the slip before applying them.</p>
         <div className="giving-slip-file">
           <button type="button" className="btn btn-dark" onClick={() => void openCamera()} disabled={cameraOpen || Boolean(progress)}>Use camera</button>
           <Field
@@ -206,6 +211,7 @@ export function GivingSlipScan({ onApply }: { onApply: (draft: GivingSlip) => vo
           </div>
         )}
         {progress && <p className="muted" role="status">{progress}</p>}
+        {engine && <p className="muted" role="status">Scanned with {engine}.</p>}
         {error && <p className="form-error" role="alert">{error}</p>}
         {photo && (
           <div className="giving-slip-review">
@@ -218,18 +224,19 @@ export function GivingSlipScan({ onApply }: { onApply: (draft: GivingSlip) => vo
                 setApplied(true);
               }}>
                 <div className="form-grid">
-                  <Field label={needsReview("name") ? "Giver name · check slip" : "Giver name"} value={draft.name} onChange={(event) => updateDraft("name", { name: event.target.value })} maxLength={120} />
-                  <Field label={needsReview("date") ? "Giving date · check slip" : "Giving date"} type="date" value={draft.date} onChange={(event) => updateDraft("date", { date: event.target.value })} required />
+                  <Field label={needsReview("name") ? "Giver name · check slip" : "Giver name"} data-review={needsReview("name")} value={draft.name} onChange={(event) => updateDraft("name", { name: event.target.value })} maxLength={120} />
+                  <Field label={needsReview("date") ? "Giving date · check slip" : "Giving date"} data-review={needsReview("date")} type="date" value={draft.date} onChange={(event) => updateDraft("date", { date: event.target.value })} required />
                   {slipCategories.map(({ key, label }) => (
                     <Field
                       label={label + " (₱)" + (needsReview(key) ? " · check slip" : "")}
+                      data-review={needsReview(key)}
                       key={key}
                       inputMode="decimal"
                       value={draft.amounts[key]}
                       onChange={(event) => updateDraft(key, { amounts: { ...draft.amounts, [key]: event.target.value } })}
                     />
                   ))}
-                  <Field label={needsReview("total") ? "Written total (₱) · check slip" : "Written total (₱)"} inputMode="decimal" value={draft.total} onChange={(event) => updateDraft("total", { total: event.target.value })} />
+                  <Field label={needsReview("total") ? "Written total (₱) · check slip" : "Written total (₱)"} data-review={needsReview("total")} inputMode="decimal" value={draft.total} onChange={(event) => updateDraft("total", { total: event.target.value })} />
                   <Field label="Payment method">
                     <select required value={draft.method} onChange={(event) => updateDraft("method", { method: event.target.value as GivingSlip["method"] })}>
                       <option value="">Select cash or GCash</option>

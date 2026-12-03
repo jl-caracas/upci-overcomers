@@ -1,4 +1,5 @@
 import type { Word, Worker } from "tesseract.js";
+import { recognizeHandwriting, type HandwritingCrop } from "./giving-trocr";
 import { emptySlip, slipAmount, slipCents, slipDate, type GivingSlip, type SlipScan } from "./giving-slip";
 
 // Coordinates inside the printed slip's boxes, measured on the supplied reference.
@@ -58,7 +59,7 @@ function geometry(words: Word[], width: number, height: number) {
 type ScanBox = { left: number; top: number; width: number; height: number };
 type InkMode = "blue" | "blue-strong" | "contrast";
 
-function inkCrop(context: CanvasRenderingContext2D, box: ScanBox, mode: InkMode) {
+function inkCrop(context: CanvasRenderingContext2D, box: ScanBox, mode: InkMode, preserveTone = false) {
   const { width, height, data } = context.getImageData(box.left, box.top, box.width, box.height);
   let minX = width, minY = height, maxX = -1, maxY = -1, count = 0;
   const mask = new Uint8Array(width * height);
@@ -107,6 +108,11 @@ function inkCrop(context: CanvasRenderingContext2D, box: ScanBox, mode: InkMode)
   for (let y = minY; y <= maxY; y += 1) {
     for (let x = minX; x <= maxX; x += 1) {
       if (mask[y * width + x]) {
+        if (preserveTone) {
+          const pixel = (y * width + x) * 4;
+          const shade = Math.round((data[pixel] + data[pixel + 1] + data[pixel + 2]) / 3);
+          output.fillStyle = `rgb(${shade}, ${shade}, ${shade})`;
+        }
         output.fillRect(Math.floor((x - minX) * scale) + padding, Math.floor((y - minY) * scale) + padding,
           Math.ceil(scale), Math.ceil(scale));
       }
@@ -124,22 +130,65 @@ function inkRatio(context: CanvasRenderingContext2D, box: { left: number; top: n
   return dark / (pixels.length / 4);
 }
 
-async function readSlip(file: File, signal: AbortSignal, worker: Worker, progress: (message: string) => void): Promise<SlipScan> {
+async function prepareScan(file: File) {
   const bitmap = await createImageBitmap(file);
   const canvas = document.createElement("canvas");
   const scale = Math.min(1, 1800 / Math.max(bitmap.height, bitmap.width));
-  canvas.width = Math.round(bitmap.width * scale);
-  canvas.height = Math.round(bitmap.height * scale);
-  const context = canvas.getContext("2d", { willReadFrequently: true });
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
   try {
+    const context = canvas.getContext("2d", { willReadFrequently: true });
     if (!context) throw new Error("This browser could not open the scan.");
     context.fillStyle = "white";
     context.fillRect(0, 0, canvas.width, canvas.height);
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    return { canvas, context };
   } finally {
     bitmap.close();
   }
+}
 
+type PreparedScan = Awaited<ReturnType<typeof prepareScan>>;
+type SlipRow = (typeof rows)[number];
+
+function parseValue(row: SlipRow, value: string) {
+  const text = value.trim().replace(/\s+/g, " ");
+  if (row.key === "name") return /^\p{L}[\p{L}\p{M} .’'-]+$/u.test(text) ? text.slice(0, 120) : "";
+  const compact = text.replace(/\s*([,./-])\s*/g, "$1");
+  if (row.key === "date") return slipDate(compact);
+  const amount = slipCents(compact.replace(/^PHP\s*/i, ""));
+  return amount === null ? "" : slipAmount(amount);
+}
+
+function parseHandwrittenValue(row: SlipRow, text: string) {
+  const exact = parseValue(row, text);
+  if (exact || row.key === "name" || row.key === "date") return exact;
+  // The model sometimes reads the decimal mark on a slip as a space or comma.
+  const amount = text.trim().replace(/^(?:₱|PHP)\s*/i, "")
+    .match(/^(\d{1,3}(?:[ ,]\d{3})+|\d{1,8})[ ,](\d{2})$/);
+  return amount ? parseValue(row, `${amount[1].replaceAll(" ", "").replaceAll(",", "")}.${amount[2]}`) : "";
+}
+
+function setValue(draft: GivingSlip, key: SlipRow["key"], value: string) {
+  if (key === "name" || key === "date" || key === "total") draft[key] = value;
+  else draft.amounts[key] = value;
+}
+
+function readPaymentMethod(context: CanvasRenderingContext2D, rectangle: ReturnType<typeof geometry>) {
+  const cash = inkRatio(context, rectangle([155, 1289, 207, 1332]));
+  const gcash = inkRatio(context, rectangle([654, 1291, 705, 1336]));
+  if (Math.min(cash, gcash) < 0.035 && Math.abs(cash - gcash) > 0.035) {
+    return cash > gcash ? "cash" : "gcash";
+  }
+  return "";
+}
+
+async function readSlip(
+  { canvas, context }: PreparedScan,
+  signal: AbortSignal,
+  worker: Worker,
+  progress: (message: string) => void,
+): Promise<SlipScan & { engine: string }> {
   const { PSM } = await import("tesseract.js");
   signal.throwIfAborted();
   progress("Locating the giving slip…");
@@ -152,57 +201,80 @@ async function readSlip(file: File, signal: AbortSignal, worker: Worker, progres
   const draft: GivingSlip = { ...emptySlip, amounts: { ...emptySlip.amounts } };
   const review: SlipScan["review"] = [];
 
-  for (const row of rows) {
-    signal.throwIfAborted();
-    progress(`Reading ${row.label.toLowerCase()}…`);
+  const fields = rows.flatMap((row) => {
     const box = rectangle(row.box, row.label);
     const blue = inkCrop(context, box, "blue");
-    const contrast = inkCrop(context, box, "contrast");
-    const primary = blue ?? contrast;
-    if (!primary) continue;
+    const primary = blue ?? inkCrop(context, box, "contrast");
+    return primary ? [{ row, box, primary, mode: blue ? "blue" as const : "contrast" as const }] : [];
+  });
+  const crops: HandwritingCrop[] = fields.flatMap(({ row, box, primary, mode }) => {
+    const toned = inkCrop(context, box, mode, true) ?? primary;
+    const image = toned.getContext("2d")?.getImageData(0, 0, toned.width, toned.height);
+    return image ? [{ key: row.key, image }] : [];
+  });
+  let handwriting: Awaited<ReturnType<typeof recognizeHandwriting>> | undefined;
+  if (crops.length) {
+    try {
+      handwriting = await recognizeHandwriting(crops, signal, progress);
+    } catch {
+      signal.throwIfAborted();
+      progress("Using the on-device fallback…");
+    }
+  }
+
+  let usedTrOCR = false;
+  let usedFallback = false;
+  for (const { row, box, primary, mode } of fields) {
+    signal.throwIfAborted();
+    const handwritten = handwriting?.get(row.key) ?? "";
+    const candidate = parseHandwrittenValue(row, handwritten);
+
+    progress(`Checking ${row.label.toLowerCase()}…`);
     await worker.setParameters({
       tessedit_pageseg_mode: PSM.SINGLE_LINE,
       tessedit_char_whitelist: row.key === "name" ? "" : row.key === "date" ? "0123456789./-" : "0123456789.,",
     });
     const first = await worker.recognize(primary);
     signal.throwIfAborted();
-    const tighterBlue = blue ? inkCrop(context, box, "blue-strong") : null;
+    const recognized = parseValue(row, first.data.text);
+    if (candidate) {
+      setValue(draft, row.key, candidate);
+      usedTrOCR = true;
+      if (!parseValue(row, handwritten) || recognized.toLowerCase() !== candidate.toLowerCase() ||
+          first.data.confidence < 60) review.push(row.key);
+      continue;
+    }
+
+    usedFallback = true;
+    const tighterBlue = mode === "blue" ? inkCrop(context, box, "blue-strong") : null;
     const second = tighterBlue
       ? await worker.recognize(tighterBlue)
       : await worker.recognize(canvas, { rectangle: box });
-    const parse = (value: string) => {
-      const text = value.trim().replace(/\s+/g, " ");
-      if (row.key === "name") return /^[a-zÀ-ÿ][a-zÀ-ÿ .'-]+$/i.test(text) ? text.slice(0, 120) : "";
-      if (row.key === "date") return slipDate(text.replace(/\s/g, ""));
-      const amount = slipCents(text.replace(/\s/g, ""));
-      return amount === null ? "" : slipAmount(amount);
-    };
-    const recognized = parse(first.data.text);
-    const other = parse(second.data.text);
-    if (!recognized || recognized.toLowerCase() !== other.toLowerCase() ||
-        Math.min(first.data.confidence, second.data.confidence) < 60) {
-      review.push(row.key);
-      continue;
-    }
-    if (row.key === "name") {
-      draft.name = recognized;
-    } else if (row.key === "date") {
-      draft.date = recognized;
+    const other = parseValue(row, second.data.text);
+    if (recognized && recognized.toLowerCase() === other.toLowerCase() &&
+        Math.min(first.data.confidence, second.data.confidence) >= 60) {
+      setValue(draft, row.key, recognized);
     } else {
-      if (row.key === "total") draft.total = recognized;
-      else draft.amounts[row.key] = recognized;
+      review.push(row.key);
     }
   }
 
-  const cash = inkRatio(context, rectangle([155, 1289, 207, 1332]));
-  const gcash = inkRatio(context, rectangle([654, 1291, 705, 1336]));
-  if (Math.min(cash, gcash) < 0.035 && Math.abs(cash - gcash) > 0.035) {
-    draft.method = cash > gcash ? "cash" : "gcash";
+  const writtenTotal = slipCents(draft.total);
+  const allocationTotal = Object.values(draft.amounts).reduce((sum, amount) => sum + (slipCents(amount) ?? 0), 0);
+  if (writtenTotal !== null && writtenTotal !== allocationTotal) {
+    for (const { row: { key } } of fields) {
+      if (key !== "name" && key !== "date" && !review.includes(key)) review.push(key);
+    }
   }
-  return { draft, review };
+
+  draft.method = readPaymentMethod(context, rectangle);
+  const engine = usedTrOCR ? (usedFallback ? "TrOCR and Tesseract" : "TrOCR") : "Tesseract";
+  return { draft, review, engine };
 }
 
 export async function scanGivingSlip(file: File, signal: AbortSignal, progress: (message: string) => void) {
+  const prepared = await prepareScan(file);
+  signal.throwIfAborted();
   const { createWorker, OEM } = await import("tesseract.js");
   signal.throwIfAborted();
   const assetPath = new URL("/giving-ocr/", window.location.origin);
@@ -224,7 +296,7 @@ export async function scanGivingSlip(file: File, signal: AbortSignal, progress: 
       await worker.terminate();
       signal.throwIfAborted();
     }
-    return readSlip(file, signal, worker, progress);
+    return readSlip(prepared, signal, worker, progress);
   };
   try {
     return await Promise.race([scan(), interrupted]);

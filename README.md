@@ -22,6 +22,12 @@ Open [localhost:3000](http://localhost:3000). If applying this version to your o
 
 For quick sign-in with the seeded demo accounts, set `DEMO_MODE=true` in `.env.local`, run `npm run dev -- --hostname 127.0.0.1`, and open [the local portal](http://127.0.0.1:3000/portal).
 
+## Finance slip scanning
+
+In **Finance → Transactions → Record contribution → Scan paper record**, Tesseract locates the printed template and TrOCR reads the cropped handwritten fields on the device. The first scan downloads about 68 MB of quantized model weights and tokenizer data, plus the browser runtime. The PWA caches the OCR assets for reuse. After one online scan, OCR can work in an already-open Finance session while offline. Loading portal data and saving contributions require connectivity.
+
+When TrOCR is unavailable or its reads disagree, the scanner uses Tesseract for those fields. Review the recognized values, select the correct member if the name has no unique match, and confirm the imported data before saving.
+
 ## On-demand backups
 
 An unlocked Super Administrator using an approved Supabase Auth account can open **Security & Roles** and download a database SQL dump or a separate `.tar.gz` archive of current receipt, envelope draft, and member photo files. The audit trail records each prepared backup. Store the downloads in restricted, encrypted storage because they contain private records.

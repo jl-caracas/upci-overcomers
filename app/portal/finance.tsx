@@ -350,9 +350,10 @@ function RecordGiving({
   const [nextLine, setNextLine] = useState(1);
   const [request, setRequest] = useState("");
   const [imported, setImported] = useState<{ id: number; date: string; member: string; query: string }>();
+  const [scanPendingReview, setScanPendingReview] = useState(false);
 
   function applySlip(draft: GivingSlip) {
-    const normalize = (name: string) => name.trim().replace(/\s+/g, " ").toLowerCase();
+    const normalize = (name: string) => name.normalize("NFC").trim().replaceAll("’", "'").replace(/\s+/g, " ").toLowerCase();
     const matches = data.people.filter((row) => normalize(person(row)) === normalize(draft.name));
     const memberId = matches.length === 1 ? matches[0].id : "";
     const allocations = slipCategories.flatMap(({ key, label, codes }) => {
@@ -363,6 +364,7 @@ function RecordGiving({
     });
 
     setImported({ id: nextLine, date: draft.date, member: memberId, query: memberId ? "" : draft.name.trim() });
+    setScanPendingReview(true);
     setMember(memberId);
     setMethod(draft.method || "cash");
     setLines(allocations.map((allocation, index) => ({ id: nextLine + index, ...allocation })));
@@ -378,6 +380,7 @@ function RecordGiving({
         label="Save contribution"
         reset={false}
         onDone={() => {
+          setScanPendingReview(false);
           setLines([{ id: nextLine }]);
           setNextLine(nextLine + 1);
           setRequest(crypto.randomUUID());
@@ -452,6 +455,12 @@ function RecordGiving({
         </div>
         {lines.some((line) => line.label && !line.type) && (
           <p className="form-message muted">Choose a contribution category for any scanned allocation with a blank category.</p>
+        )}
+        {scanPendingReview && (
+          <label className="checkline">
+            <input key={imported?.id} type="checkbox" required />
+            I checked the giver, date, payment method, and amounts against the paper slip.
+          </label>
         )}
         <div>
           <button
