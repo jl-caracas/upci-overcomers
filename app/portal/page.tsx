@@ -6,9 +6,11 @@ import { InstallAppButton } from "../pwa";
 import { DeviceNotifications, disableDeviceNotifications } from "./device-notifications";
 import { demoAccounts, demoPassword } from "@/lib/demo-login";
 import { Backups } from "./backup";
+import { NavigationIcon, type NavigationIconName } from "./navigation-icon";
 import {
   type ComponentProps,
   type FormEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   useCallback,
   useEffect,
   useId,
@@ -16,7 +18,6 @@ import {
   useState,
 } from "react";
 import {
-  Announcements,
   Calendar,
   Directory,
   type DirectoryFilters,
@@ -25,7 +26,9 @@ import {
   type NotificationInbox,
   Reservations,
 } from "./community";
-import { Finance, MyGiving } from "./finance";
+import { Finance, MyGiving, type GivingData } from "./finance";
+import { GivingDashboard } from "./giving-dashboard";
+import { type GivingDay } from "@/lib/giving-analytics";
 import {
   Action,
   api,
@@ -38,44 +41,28 @@ import {
   memberLabel,
   MemberPicker,
   person,
-  peso,
   Select,
   type Status,
   Table,
 } from "./ui";
 
 type Module = {
-  key: string;
+  key: Exclude<NavigationIconName, "signOut">;
   label: string;
-  icon: string;
+  dockLabel: string;
   permission?: string;
 };
 
-const navigationGroups: { key: string; label: string; modules: Module[] }[] = [
-  {
-    key: "general",
-    label: "General",
-    modules: [
-      { key: "dashboard", label: "Overview", icon: "⌂" },
-      { key: "directory", label: "Member Directory", icon: "☷", permission: "member.directory" },
-      { key: "calendar", label: "Church Calendar", icon: "▦", permission: "member.directory" },
-      { key: "announcements", label: "Announcements", icon: "◈", permission: "member.directory" },
-      { key: "giving", label: "My Giving", icon: "♡", permission: "giving.read_self" },
-      { key: "reservations", label: "Building Reservations", icon: "▣", permission: "reservation.request" },
-    ],
-  },
-  {
-    key: "admin",
-    label: "Admin Modules",
-    modules: [
-      { key: "finance", label: "Finance Management", icon: "₱", permission: "finance.record" },
-      { key: "members", label: "Member Management", icon: "♙", permission: "members.manage" },
-      { key: "site", label: "Website Editor", icon: "◎", permission: "site.manage" },
-      { key: "security", label: "Security & Roles", icon: "◇", permission: "security.roles" },
-    ],
-  },
+const modules: Module[] = [
+  { key: "dashboard", label: "Overview", dockLabel: "Overview" },
+  { key: "directory", label: "Member Directory", dockLabel: "Directory", permission: "member.directory" },
+  { key: "calendar", label: "Church Calendar", dockLabel: "Calendar", permission: "member.directory" },
+  { key: "giving", label: "My Giving", dockLabel: "Giving", permission: "giving.read_self" },
+  { key: "reservations", label: "Building Reservations", dockLabel: "Bookings", permission: "reservation.request" },
+  { key: "finance", label: "Finance Management", dockLabel: "Finance", permission: "finance.record" },
+  { key: "site", label: "Website Editor", dockLabel: "Website", permission: "site.manage" },
+  { key: "security", label: "Security & Roles", dockLabel: "Security", permission: "security.roles" },
 ];
-const modules = navigationGroups.flatMap((group) => group.modules);
 const sectionFreshFor = 30_000;
 const sectionCacheLimit = 24;
 type SectionEntry = { data: unknown; loadedAt: number };
@@ -89,6 +76,7 @@ type SectionProps = SectionLoader & {
   view: string;
   status: Status;
   initialPrayer?: boolean;
+  focusAnnouncements: boolean;
   refresh: () => void;
 };
 
@@ -434,112 +422,119 @@ function EmailLogin({ refresh, back }: { refresh: () => void; back: () => void }
 }
 
 type DashboardOverview = {
-  announcements: { id: string; title: string; content: string; event_date: string | null }[];
-  events: { id: string; title: string; description?: string; starts_at?: string; event_date?: string }[];
-  giving: { status: string; amount_cents: number }[];
-  members: { id: string; first_name: string; last_name: string }[];
+  announcements?: { rows: { id: string; title: string; content: string; event_date: string | null }[] } | null;
+  calendar?: { events: { id: string; title: string; description?: string; starts_at?: string; event_date?: string }[] } | null;
+  giving?: GivingData | null;
+  church?: { analytics: GivingDay[] } | null;
 };
-const emptyOverview: DashboardOverview = { announcements: [], events: [], giving: [], members: [] };
 
 async function fetchOverview(path: string, signal: AbortSignal): Promise<DashboardOverview> {
   const read = <T,>(endpoint: string) => api<T>(endpoint, undefined, signal).catch((error) => {
     if (error instanceof ApiError && [401, 423].includes(error.status)) throw error;
     return null;
   });
-  const query = path.split("?")[1];
-  const [announcements, calendar, giving, members] = await Promise.all([
-    read<{ rows: DashboardOverview["announcements"] }>("announcements"),
-    read<{ events: DashboardOverview["events"] }>(`calendar?${query}`),
-    read<{ rows: DashboardOverview["giving"] }>("giving?view=overview"),
-    read<{ people: DashboardOverview["members"] }>("directory?page=1"),
+  const query = new URLSearchParams(path.split("?")[1]);
+  const community = query.has("community");
+  const [announcements, calendar, giving, church] = await Promise.all([
+    community ? read<NonNullable<DashboardOverview["announcements"]>>("announcements") : undefined,
+    community ? read<NonNullable<DashboardOverview["calendar"]>>(`calendar?month=${query.get("month")}&year=${query.get("year")}`) : undefined,
+    query.has("personal") ? read<GivingData>("giving") : undefined,
+    query.has("church") ? read<NonNullable<DashboardOverview["church"]>>("finance?view=analytics") : undefined,
   ]);
-  return {
-    announcements: announcements?.rows || [],
-    events: calendar?.events || [],
-    giving: giving?.rows || [],
-    members: members?.people || [],
-  };
+  return { announcements, calendar, giving, church };
 }
 
 function Dashboard({
+  status,
   available,
   navigate,
   inbox,
   openNotifications,
+  refresh,
   ...loader
 }: SectionLoader & {
+  status: Status;
   available: Module[];
   navigate: (view: string) => void;
   inbox: NotificationInbox | null;
   openNotifications?: () => void;
+  refresh: () => void;
 }) {
   const today = localDate();
-  const path = `dashboard?month=${Number(today.slice(5, 7))}&year=${today.slice(0, 4)}`;
-  const { cached } = useSectionLoad(path, loader, fetchOverview);
-  const overview = (cached?.data as DashboardOverview | undefined) ?? emptyOverview;
-
-  const verifiedGiving = overview.giving
-    .filter((row) => row.status === "verified")
-    .reduce((sum, row) => sum + Number(row.amount_cents), 0);
+  const canGive = status.permissions.includes("giving.read_self");
+  const canUpload = status.permissions.includes("giving.receipt_upload");
+  const canReport = status.roles.includes("finance_admin") && status.permissions.includes("finance.reports");
+  const community = status.permissions.includes("member.directory");
+  const query = new URLSearchParams({ month: String(Number(today.slice(5, 7))), year: today.slice(0, 4) });
+  if (canGive) query.set("personal", "1");
+  if (canReport) query.set("church", "1");
+  if (community) query.set("community", "1");
+  const { cached, error } = useSectionLoad(`dashboard?${query}`, loader, fetchOverview);
+  const overview = cached?.data as DashboardOverview | undefined;
   const unread = inbox?.rows.filter((row) => !row.read_at) ?? [];
+  const events = overview?.calendar?.events
+    .filter((event) => (event.starts_at ? localDate(new Date(event.starts_at)) : event.event_date ?? "") >= today)
+    .slice(0, 3);
   const shortcuts = [
     ["giving", "My Giving", "♡"],
     ["prayer", "Prayer Chain", "✦"],
     ["reservations", "Reserve Building", "▣"],
-    ["directory", "Members", "☷"],
+    ["directory", community ? "Member Directory" : "Manage members", "☷"],
     ["calendar", "Church Calendar", "▦"],
-  ].filter(([key]) => available.some((module) => module.key === (key === "prayer" ? "directory" : key)));
+  ].filter(([key]) => key === "prayer" ? community : available.some((module) => module.key === key));
+
   return (
-    <div className="stack">
-      <section className="hero-panel">
+    <div className="overview">
+      <div className="overview-heading">
         <div>
-          <div className="eyebrow">Welcome home</div>
-          <h2>Growing together<br />in faith and purpose.</h2>
-          <p>
-            A connected church family, with everything you need in one place.
-          </p>
-          <button className="btn" type="button" onClick={() => navigate("calendar")}>Explore church calendar <span aria-hidden="true">→</span></button>
+          <p>Welcome, {status.name}</p>
+          <h1>Overview</h1>
         </div>
-        <span className="hero-verse">
-          <strong>Faith. Hope.<br />Love.</strong>1 Corinthians 13:13
-        </span>
-      </section>
-      <div className="grid4 kpis">
-        <MetricCard label="Members in directory" value={overview.members.length ? `${overview.members.length}${overview.members.length === 50 ? "+" : ""}` : "—"} hint="One connected community" icon="☷" />
-        <MetricCard label="My verified giving" value={peso(verifiedGiving)} hint="Confirmed contributions" icon="▣" />
-        <MetricCard label="Church calendar" value={String(overview.events.length)} hint="Events this month" icon="▦" />
-        {openNotifications && <MetricCard label="Unread updates" value={inbox ? String(inbox.unreadCount) : "—"} hint="Notifications waiting" icon="◉" />}
+        <span className="overview-date">{dateLabel(today)}</span>
       </div>
-      {overview.giving.some((row) => row.status === "pending_receipt") && <div className="notice"><span aria-hidden="true">↥</span><div><strong>Action needed:</strong> You have a GCash transaction awaiting a receipt. <button className="btn btn-sm btn-outline" type="button" onClick={() => navigate("giving")}>Upload receipt →</button></div></div>}
-      <div className="grid2">
-        <Card title="Recent announcements">
-          <div className="card-header-action"><span className="card-desc">News from the church community</span><button className="btn btn-ghost btn-sm" type="button" onClick={() => navigate("announcements")}>View all →</button></div>
-          {overview.announcements.slice(0, 3).map((row) => <div className="list-item" key={row.id}><span className="list-icon">◈</span><div className="list-content"><h4>{row.title}</h4><p>{row.content.slice(0, 120)}</p></div><span className="list-date">{row.event_date ? dateLabel(row.event_date) : "New"}</span></div>)}
-          {!overview.announcements.length && <p className="empty">No announcements yet.</p>}
-        </Card>
-        <Card title="Your quick access">
-          <div className="card-desc quick-desc">Jump right to what matters</div>
-          <div className="quicklinks">{shortcuts.map(([key, label, icon]) => <button className="quicklink" key={key} type="button" onClick={() => navigate(key)}><span className="round">{icon}</span><strong>{label}</strong></button>)}</div>
-        </Card>
-      </div>
-      <div className="grid2">
-        <Card title="Upcoming events">
-          <div className="card-header-action"><span className="card-desc">Gatherings you won’t want to miss</span><button className="btn btn-ghost btn-sm" type="button" onClick={() => navigate("calendar")}>Calendar →</button></div>
-          {overview.events.slice(0, 3).map((row) => <div className="list-item" key={row.id}><span className="list-icon">▦</span><div className="list-content"><h4>{row.title}</h4><p>{row.description || "Church event"}</p></div><span className="list-date">{dateLabel(row.starts_at || row.event_date)}</span></div>)}
-          {!overview.events.length && <p className="empty">No upcoming events yet.</p>}
-        </Card>
-        {openNotifications && <Card title="Notifications">
-          <div className="card-header-action"><span className="card-desc">Updates waiting for you</span><button className="btn btn-ghost btn-sm" type="button" onClick={openNotifications}>All updates →</button></div>
-          {unread.slice(0, 3).map((row) => <div className="list-item" key={row.id}><span className="list-icon">◉</span><div className="list-content"><h4>{row.title}</h4><p>{row.message}</p></div></div>)}
-          {inbox && !unread.length && <p className="empty">You are all caught up.</p>}
-        </Card>}
-      </div>
+      {error && <div className="notice"><span role="alert">{error}</span><button className="btn btn-sm btn-outline" type="button" onClick={refresh}>Try again</button></div>}
+      {(canGive || canReport) && (
+        <GivingDashboard
+          today={today}
+          personal={overview?.giving}
+          church={overview?.church === null ? null : overview?.church?.analytics}
+          canGive={canGive}
+          canReport={canReport}
+          canUpload={canUpload}
+          retry={refresh}
+          openGiving={() => navigate("giving")}
+        />
+      )}
+      {(overview?.announcements === null || overview?.calendar === null) && (
+        <div className="notice"><span role="status">Some church updates are unavailable.</span><button className="btn btn-sm btn-outline" type="button" onClick={refresh}>Try again</button></div>
+      )}
+      {(community || shortcuts.length > 0 || openNotifications) && (
+        <section className="overview-community" aria-labelledby="church-life">
+          <h2 id="church-life">Church life</h2>
+          <div className="overview-community-grid">
+            {community && <Card title="Announcements">
+              {overview?.announcements?.rows.slice(0, 3).map((row) => <div className="list-item" key={row.id}><div className="list-content"><h4>{row.title}</h4><p>{row.content.slice(0, 120)}</p></div></div>)}
+              {overview?.announcements?.rows.length === 0 && <p className="empty">No announcements yet.</p>}
+              <button className="btn btn-ghost btn-sm" type="button" onClick={() => navigate("announcements")}>View announcements</button>
+            </Card>}
+            {community && <Card title="Upcoming events">
+              {events?.map((row) => <div className="list-item" key={row.id}><div className="list-content"><h4>{row.title}</h4><p>{row.description || "Church event"}</p></div><span className="list-date">{dateLabel(row.starts_at || row.event_date)}</span></div>)}
+              {events?.length === 0 && <p className="empty">No more events this month.</p>}
+              <button className="btn btn-ghost btn-sm" type="button" onClick={() => navigate("calendar")}>Open calendar</button>
+            </Card>}
+            {openNotifications && <Card title="Notifications">
+              {unread.slice(0, 3).map((row) => <div className="list-item" key={row.id}><div className="list-content"><h4>{row.title}</h4><p>{row.message}</p></div></div>)}
+              {inbox && !unread.length && <p className="empty">You are all caught up.</p>}
+              <button className="btn btn-ghost btn-sm" type="button" onClick={openNotifications}>View notifications{inbox?.unreadCount ? ` (${inbox.unreadCount} unread)` : ""}</button>
+            </Card>}
+            {shortcuts.length > 0 && <Card title="Quick access">
+              <div className="overview-shortcuts">{shortcuts.map(([key, label, icon]) => <button className="btn btn-outline btn-sm" key={key} type="button" onClick={() => navigate(key)}><span aria-hidden="true">{icon}</span>{label}</button>)}</div>
+            </Card>}
+          </div>
+        </section>
+      )}
     </div>
   );
-}
-
-function MetricCard({ label, value, hint, icon }: { label: string; value: string; hint: string; icon: string }) {
-  return <section className="card kpi"><div className="kpi-upper"><span className="kpi-label">{label}</span><span className="kpi-icon">{icon}</span></div><div className="big">{value}</div><div className="kpi-trend">{hint}</div></section>;
 }
 
 type SiteData = { rows: { key: string; value: string }[] };
@@ -676,7 +671,7 @@ function Security({
   );
 }
 
-function Section({ view, status, initialPrayer, refresh, ...loader }: SectionProps) {
+function Section({ view, status, initialPrayer, focusAnnouncements, refresh, ...loader }: SectionProps) {
   const [lastLoaded, setLastLoaded] = useState<{ path: string; entry: SectionEntry; status: Status }>();
   const [page, setPage] = useState(1);
   const [directoryFilters, setDirectoryFilters] = useState<DirectoryFilters>({
@@ -687,12 +682,13 @@ function Section({ view, status, initialPrayer, refresh, ...loader }: SectionPro
   });
   const [month, setMonth] = useState(Number(localDate().slice(5, 7)));
   const [year, setYear] = useState(localDate().slice(0, 4));
-  const currentModule = modules.find((item) => item.key === view);
+  const sectionLabel = view === "members" ? "Member Management" : modules.find((item) => item.key === view)?.label;
   const query = new URLSearchParams({
     page: String(page),
     month: String(month),
     year,
     ...(view === "directory" ? directoryFilters : {}),
+    ...(view === "calendar" ? { include: "announcement-feed" } : {}),
   }).toString();
   const path = view + "?" + query;
   const { cached, error } = useSectionLoad(path, loader, fetchSection, view === "directory" ? 180 : 0);
@@ -717,21 +713,13 @@ function Section({ view, status, initialPrayer, refresh, ...loader }: SectionPro
   if (!data)
     return (
       <p role="status" className="muted">
-        Loading {currentModule?.label.toLowerCase()}…
+        Loading {sectionLabel?.toLowerCase()}…
       </p>
     );
 
   const shared = { refresh, status };
   let section: React.ReactNode;
   switch (view) {
-    case "announcements":
-      section = (
-        <Announcements
-          {...shared}
-          data={data as ComponentProps<typeof Announcements>["data"]}
-        />
-      );
-      break;
     case "calendar":
       section = (
         <Calendar
@@ -741,6 +729,7 @@ function Section({ view, status, initialPrayer, refresh, ...loader }: SectionPro
           setMonth={setMonth}
           year={year}
           setYear={setYear}
+          focusAnnouncements={focusAnnouncements}
         />
       );
       break;
@@ -806,6 +795,18 @@ function Section({ view, status, initialPrayer, refresh, ...loader }: SectionPro
   return <div className="stack">{section}</div>;
 }
 
+function moveDockFocus(event: ReactKeyboardEvent<HTMLElement>) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
+  const current = buttons.findIndex((button) => button === event.target);
+  if (current < 0) return;
+  const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
+    : (current + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+  event.preventDefault();
+  buttons[next].focus();
+}
+
 export default function Portal() {
   const [status, setStatus] = useState<Status | null>();
   const [demoMode, setDemoMode] = useState<boolean>();
@@ -813,7 +814,6 @@ export default function Portal() {
   const [pendingMembership, setPendingMembership] = useState(false);
   const [view, setView] = useState("dashboard");
   const [sectionCache, setSectionCache] = useState<SectionCache>(() => ({ revision: 0, entries: new Map() }));
-  const [menu, setMenu] = useState(false);
   const [inbox, setInbox] = useState<NotificationInbox | null>(null);
   const [inboxError, setInboxError] = useState("");
   const [inboxNotice, setInboxNotice] = useState<NotificationInbox["rows"][number] | null>(null);
@@ -994,8 +994,8 @@ export default function Portal() {
   }
   function navigate(section: string) {
     setView(section);
-    setMenu(false);
     setInboxOpen(false);
+    if (section !== view && section !== "announcements") window.scrollTo(0, 0);
   }
   async function signOut() {
     try {
@@ -1073,193 +1073,158 @@ export default function Portal() {
       </AuthCard>
     );
 
-  const availableGroups = navigationGroups
-    .map((group) => ({
-      ...group,
-      modules: group.modules.filter(
-        (module) =>
-          !module.permission || status.permissions.includes(module.permission) ||
-          (module.key === "reservations" && status.permissions.includes("reservation.approve")),
-      ),
-    }))
-    .filter((group) => group.modules.length > 0);
-  const available = availableGroups.flatMap((group) => group.modules);
-  const active =
-    available.find((module) => module.key === (view === "prayer" ? "directory" : view)) || available[0];
+  const canReadDirectory = status.permissions.includes("member.directory");
+  const canManageMembers = status.permissions.includes("members.manage");
+  const available = modules.filter(
+    (module) =>
+      !module.permission || status.permissions.includes(module.permission) ||
+      (module.key === "reservations" && status.permissions.includes("reservation.approve")) ||
+      (module.key === "directory" && canManageMembers),
+  );
+  const dockView = view === "prayer" || view === "members" ? "directory" : view === "announcements" ? "calendar" : view;
+  const active = available.find((module) => module.key === dockView) ?? available[0];
+  const managingMembers = active.key === "directory" && canManageMembers && (view === "members" || !canReadDirectory);
+  const section = managingMembers ? "members" : active.key;
+  const title = managingMembers ? "Member Management" : active.label;
   const unreadCount = inbox?.unreadCount ?? 0;
   return (
     <div className="shell">
-      {menu && (
-        <button
-          type="button"
-          className="mobile-backdrop"
-          aria-label="Close menu"
-          onClick={() => setMenu(false)}
-        />
-      )}
-      <aside className={"sidebar" + (menu ? " open" : "")}>
-        <Link href="/" className="brand">
-          <Image className="brand-mark" src="/overcomers/app-icon-192.png" alt="" width={38} height={38} />
-          <div>
-            <div className="brand-name">Overcomers</div>
-            <div className="brand-sub">Church management</div>
-          </div>
-        </Link>
-        <nav className="side-menu" aria-label="Portal navigation">
-          {availableGroups.map((group) => (
-            <div
-              key={group.key}
-              className="side-nav-group"
-              role="group"
-              aria-labelledby={`portal-nav-${group.key}`}
-            >
-              <h2 className="side-section" id={`portal-nav-${group.key}`}>
-                {group.label}
-              </h2>
-              {group.modules.map((module) => (
-                <button
-                  key={module.key}
-                  type="button"
-                  className={
-                    "nav-item" + (module.key === active.key ? " active" : "")
-                  }
-                  aria-current={module.key === active.key ? "page" : undefined}
-                  onClick={() => navigate(module.key)}
-                >
-                  <i className="nav-symbol" aria-hidden="true">
-                    {module.icon}
-                  </i>
-                  {module.label}
-                </button>
-              ))}
-            </div>
-          ))}
-        </nav>
-        <div className="side-user">
-          <div className="avatar" aria-hidden="true">
-            {status.name[0]}
-          </div>
-          <div className="spacer">
-            <div className="side-user-name">{status.name}</div>
-            <div className="side-user-role">
-              {status.roles
-                .map((role) => role.replaceAll("_", " "))
-                .join(" · ")}
-            </div>
-          </div>
-          <button
-            className="signout"
-            title="Sign out"
-            onClick={signOut}
-            aria-label="Sign out"
-          >
-            ↪
-          </button>
-        </div>
-      </aside>
-      <div className="main">
-        <header className="topbar">
-          <button
-            className="mobile-menu icon-btn"
-            onClick={() => setMenu(!menu)}
-            aria-expanded={menu}
-            aria-label="Toggle navigation"
-          >
-            ☰
-          </button>
+      <header className="topbar">
+        <div className="top-left">
+          <Link href="/" className="portal-home" aria-label="Overcomers Church homepage">
+            <Image className="brand-mark" src="/overcomers/app-icon-192.png" alt="" width={38} height={38} />
+          </Link>
           <div className="crumb">
-            {status.defense ? "Defense demo" : "Member portal"} /{" "}
-            <b>{active.label}</b>
+            <span>{status.defense ? "Defense demo" : "Member portal"} / </span>
+            <b>{title}</b>
           </div>
-          <div className="top-right">
-            {status.defense && (
+        </div>
+        <div className="top-right">
+          {status.defense && (
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={signOut}
+            >
+              Switch account
+            </button>
+          )}
+          {canReadNotifications && (
+            <div ref={inboxDisclosure}>
               <button
+                ref={bell}
+                className="icon-btn has-dot"
                 type="button"
-                className="btn btn-outline"
-                onClick={signOut}
+                aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : "Notifications"}
+                aria-expanded={inboxOpen}
+                aria-controls={inboxId}
+                onClick={inboxOpen ? () => setInboxOpen(false) : openInbox}
               >
-                Switch account
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0" />
+                </svg>
+                {unreadCount > 0 && <span className="notification-dot" aria-hidden="true" />}
               </button>
-            )}
-            {canReadNotifications && (
-              <div ref={inboxDisclosure}>
-                <button
-                  ref={bell}
-                  className="icon-btn has-dot"
-                  type="button"
-                  aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : "Notifications"}
-                  aria-expanded={inboxOpen}
-                  aria-controls={inboxId}
-                  onClick={inboxOpen ? () => setInboxOpen(false) : openInbox}
-                >
-                  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0" />
-                  </svg>
-                  {unreadCount > 0 && <span className="notification-dot" aria-hidden="true" />}
-                </button>
-                <div id={inboxId} className="notification-panel" hidden={!inboxOpen}>
-                  {inboxOpen && <DeviceNotifications />}
-                  {inbox && <Notifications data={inbox} refresh={refreshInbox} />}
-                  {inboxError ? (
-                    <div className="notification-panel-status stack-sm">
-                      <p className="form-error" role="alert">{inboxError}</p>
-                      <div><button className="btn btn-outline btn-sm" type="button" onClick={refreshInbox}>Try again</button></div>
-                    </div>
-                  ) : !inbox && (
-                    <p className="notification-panel-status muted" role="status">Loading notifications…</p>
-                  )}
-                </div>
-                {!inboxOpen && inboxNotice && (
-                  <div className="notification-panel inbox-notice">
-                    <div className="stack-sm" role="status">
-                      <strong>{inboxNotice.title}</strong>
-                      <p>{inboxNotice.message}</p>
-                    </div>
-                    <div className="portal-tabs">
-                      <button className="btn btn-dark btn-sm" type="button" onClick={openInbox}>Open inbox</button>
-                      <button className="btn btn-outline btn-sm" type="button" onClick={() => setInboxNotice(null)}>Dismiss</button>
-                    </div>
+              <div id={inboxId} className="notification-panel" hidden={!inboxOpen}>
+                {inboxOpen && <DeviceNotifications />}
+                {inbox && <Notifications data={inbox} refresh={refreshInbox} />}
+                {inboxError ? (
+                  <div className="notification-panel-status stack-sm">
+                    <p className="form-error" role="alert">{inboxError}</p>
+                    <div><button className="btn btn-outline btn-sm" type="button" onClick={refreshInbox}>Try again</button></div>
                   </div>
+                ) : !inbox && (
+                  <p className="notification-panel-status muted" role="status">Loading notifications…</p>
+                )}
+              </div>
+              {!inboxOpen && inboxNotice && (
+                <div className="notification-panel inbox-notice">
+                  <div className="stack-sm" role="status">
+                    <strong>{inboxNotice.title}</strong>
+                    <p>{inboxNotice.message}</p>
+                  </div>
+                  <div className="portal-tabs">
+                    <button className="btn btn-dark btn-sm" type="button" onClick={openInbox}>Open inbox</button>
+                    <button className="btn btn-outline btn-sm" type="button" onClick={() => setInboxNotice(null)}>Dismiss</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          <InstallAppButton />
+          <span className="user-chip">{status.name}</span>
+          {!status.defense && (
+            <button className="icon-btn" type="button" onClick={signOut} aria-label="Sign out" title="Sign out">
+              <NavigationIcon name="signOut" />
+            </button>
+          )}
+        </div>
+      </header>
+      <main className="content">
+        {active.key !== "dashboard" && (
+          <div className="page-top">
+            <h1 className="page-title">{title}</h1>
+            {active.key === "directory" && canReadDirectory && canManageMembers && (
+              <div className="page-actions">
+                {managingMembers ? (
+                  <button type="button" className="btn btn-outline" onClick={() => navigate("directory")}>Back to directory</button>
+                ) : (
+                  <button type="button" className="btn btn-dark" onClick={() => navigate("members")}>
+                    <NavigationIcon name="members" />
+                    Manage members
+                  </button>
                 )}
               </div>
             )}
-            <InstallAppButton />
-            <span className="user-chip">{status.name}</span>
           </div>
-        </header>
-        <main className="content">
-          <div className="page-top">
-            <h1 className="page-title">{active.label}</h1>
-          </div>
-          {failure && (
-            <p className="form-error" role="alert">
-              {failure}
-            </p>
-          )}
-          {active.key === "dashboard" ? (
-            <Dashboard
-              available={available}
-              navigate={navigate}
-              inbox={canReadNotifications ? inbox : null}
-              openNotifications={canReadNotifications ? openInbox : undefined}
-              recheck={recheck}
-              cache={sectionCache}
-              saveSection={saveSection}
-            />
-          ) : (
-            <Section
-              key={active.key === "directory" && view === "prayer" ? "directory-prayer" : active.key}
-              view={active.key}
-              initialPrayer={view === "prayer"}
-              status={status}
-              recheck={recheck}
-              cache={sectionCache}
-              saveSection={saveSection}
-              refresh={refreshSections}
-            />
-          )}
-        </main>
-      </div>
+        )}
+        {failure && (
+          <p className="form-error" role="alert">
+            {failure}
+          </p>
+        )}
+        {active.key === "dashboard" ? (
+          <Dashboard
+            status={status}
+            refresh={refreshSections}
+            available={available}
+            navigate={navigate}
+            inbox={canReadNotifications ? inbox : null}
+            openNotifications={canReadNotifications ? openInbox : undefined}
+            recheck={recheck}
+            cache={sectionCache}
+            saveSection={saveSection}
+          />
+        ) : (
+          <Section
+            key={section === "directory" && view === "prayer" ? "directory-prayer" : section}
+            view={section}
+            initialPrayer={view === "prayer"}
+            focusAnnouncements={view === "announcements"}
+            status={status}
+            recheck={recheck}
+            cache={sectionCache}
+            saveSection={saveSection}
+            refresh={refreshSections}
+          />
+        )}
+      </main>
+      <nav className="portal-dock" aria-label="Portal navigation" onKeyDown={moveDockFocus}>
+        <div className="dock-items">
+          {available.map((module) => (
+            <button
+              key={module.key}
+              className="dock-item"
+              type="button"
+              aria-current={module.key === active.key ? "page" : undefined}
+              onClick={() => navigate(module.key)}
+            >
+              <span className="dock-icon"><NavigationIcon name={module.key} /></span>
+              <span className="dock-label">{module.dockLabel}</span>
+            </button>
+          ))}
+        </div>
+      </nav>
     </div>
   );
 }

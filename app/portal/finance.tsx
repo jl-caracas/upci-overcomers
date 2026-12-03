@@ -51,7 +51,7 @@ type Balance = {
   payment_status: string;
 };
 type Installment = Balance & { due_month: string; kind: "regular" | "special" };
-type GivingData = {
+export type GivingData = {
   rows: GivingRow[];
   balances: { pledges: Installment[]; fees: Balance[] };
   analytics: GivingDay[];

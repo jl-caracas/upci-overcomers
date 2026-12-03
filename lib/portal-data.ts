@@ -1,4 +1,5 @@
 import { canCreateBackup, type Identity, RequestError, requirePermission, result } from "./chms";
+import { canPublishAnnouncements } from "./announcements";
 import { type GivingDay } from "./giving-analytics";
 
 export const siteKeys = [
@@ -79,6 +80,19 @@ type DirectoryRow = {
   positions: { church_positions: { name: string } | null }[];
 };
 
+async function readAnnouncementFeed(user: Identity) {
+  const review = canPublishAnnouncements(user);
+  const list = user.db
+    .from("announcements")
+    .select("id,title,content,event_date,status,created_at")
+    .order("created_at", { ascending: false })
+    .limit(100);
+  const rows = result(await (review ? list : list.or(
+    "status.eq.published,submitted_by_member_id.eq." + user.member.id,
+  )));
+  return { rows, review };
+}
+
 export async function portalData(
   user: Identity,
   section: string,
@@ -88,24 +102,7 @@ export async function portalData(
   switch (section) {
     case "announcements": {
       requirePermission(user, "member.directory");
-      const review =
-        user.roles.includes("media_admin") &&
-        user.permissions.includes("announcement.review");
-      const list = db
-        .from("announcements")
-        .select("id,title,content,event_date,status,created_at")
-        .order("created_at", { ascending: false })
-        .limit(100);
-      return {
-        rows: result(
-          await (review
-            ? list
-            : list.or(
-                "status.eq.published,submitted_by_member_id.eq." + member.id,
-              )),
-        ),
-        review,
-      };
+      return readAnnouncementFeed(user);
     }
     case "calendar": {
       requirePermission(user, "member.directory");
@@ -121,7 +118,7 @@ export async function portalData(
       const until = `${nextYear}-${String(nextMonth).padStart(2, "0")}-01`;
       const startsInManila = `${from}T00:00:00+08:00`;
       const endsInManila = `${until}T00:00:00+08:00`;
-      const [events, reservations, announcements, birthdays] =
+      const [events, reservations, announcements, birthdays, announcementFeed] =
         await Promise.all([
           db
             .from("events")
@@ -147,12 +144,14 @@ export async function portalData(
             .order("event_date")
             .limit(100),
           db.rpc("chms_birthdays", { p_month: month }),
+          query.get("include") === "announcement-feed" ? readAnnouncementFeed(user) : undefined,
         ]);
       return {
         events: result(events),
         reservations: result(reservations),
         announcements: result(announcements),
         birthdays: result(birthdays),
+        announcementFeed,
       };
     }
     case "directory": {
@@ -338,6 +337,10 @@ export async function portalData(
         )
       )
         throw new RequestError("Finance access required.", 403);
+      if (query.get("view") === "analytics") {
+        requirePermission(user, "finance.reports");
+        return { analytics: await readGivingAnalytics(user, null) };
+      }
       const records = db
         .from("contributions")
         .select(givingFields)

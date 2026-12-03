@@ -1,6 +1,7 @@
 "use client";
 
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { canPublishAnnouncements } from "@/lib/announcements";
 import {
   Action,
   Badge,
@@ -70,19 +71,26 @@ function CollapsibleForm({
   );
 }
 
-export function Announcements({
+function Announcements({
   data,
   refresh,
   status,
 }: Update & { data: { rows: Announcement[]; review: boolean } }) {
+  const publish = canPublishAnnouncements(status);
   return (
     <div className="stack">
-      {status.permissions.includes("announcement.submit") && (
-        <CollapsibleForm openLabel="Add announcement" closeLabel="Hide announcement form">
-          <Card title="Submit an announcement">
+      <Card
+        title={
+          data.review
+            ? "Announcements and review queue"
+            : "Church announcements"
+        }
+      >
+        {status.permissions.includes("announcement.submit") && (
+          <CollapsibleForm openLabel="Add announcement" closeLabel="Hide announcement form">
             <Action
               path="submit-announcement"
-              label="Submit for review"
+              label={publish ? "Publish announcement" : "Submit for review"}
               onDone={refresh}
             >
               <div className="form-grid">
@@ -93,16 +101,8 @@ export function Announcements({
                 <textarea name="content" required maxLength={4000} />
               </Field>
             </Action>
-          </Card>
-        </CollapsibleForm>
-      )}
-      <Card
-        title={
-          data.review
-            ? "Announcements and review queue"
-            : "Church announcements"
-        }
-      >
+          </CollapsibleForm>
+        )}
         {data.rows.length ? (
           <ScrollRegion label="Announcement records" className="stack">
             {data.rows.map((row) => (
@@ -269,11 +269,13 @@ export function Calendar({
   setMonth,
   year,
   setYear,
+  focusAnnouncements,
 }: Update & {
   data: {
     events: (CalendarRow & { description: string | null })[];
     reservations: (CalendarRow & { purpose: string })[];
     announcements: (CalendarRow & { content: string })[];
+    announcementFeed: { rows: Announcement[]; review: boolean };
     birthdays: {
       first_name: string;
       last_name: string;
@@ -285,14 +287,23 @@ export function Calendar({
   setMonth: (value: number) => void;
   year: string;
   setYear: (value: string) => void;
+  focusAnnouncements: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const announcementSection = useRef<HTMLElement>(null);
   const dialogTitle = useId();
   const [details, setDetails] = useState<{ title: string; items: CalendarItem[] } | null>(null);
 
   useEffect(() => {
     if (details && !dialog.current?.open) dialog.current?.showModal();
   }, [details]);
+
+  useEffect(() => {
+    if (focusAnnouncements) {
+      announcementSection.current?.scrollIntoView({ block: "start" });
+      announcementSection.current?.focus({ preventScroll: true });
+    }
+  }, [focusAnnouncements]);
 
   const months = Array.from({ length: 12 }, (_, i) =>
     new Intl.DateTimeFormat("en", { month: "long", timeZone: "UTC" }).format(
@@ -356,91 +367,98 @@ export function Calendar({
   return (
     <div className="stack church-calendar">
       {status.permissions.includes("events.manage") && (
-        <CollapsibleForm openLabel="Add event" closeLabel="Hide event form">
-          <Card title="Create church event">
-            <Action path="create-event" label="Save event" onDone={refresh}>
-              <Field label="Title" name="title" required maxLength={200} />
-              <Field label="Description" name="description" maxLength={3000} />
-              <DateRange />
-            </Action>
-          </Card>
-        </CollapsibleForm>
+        <div className="calendar-event-editor stack">
+          <CollapsibleForm openLabel="Add event" closeLabel="Hide event form">
+            <Card title="Create church event">
+              <Action path="create-event" label="Save event" onDone={refresh}>
+                <Field label="Title" name="title" required maxLength={200} />
+                <Field label="Description" name="description" maxLength={3000} />
+                <DateRange />
+              </Action>
+            </Card>
+          </CollapsibleForm>
+        </div>
       )}
-      <Card title="Church calendar">
-        <div className="calendar-toolbar">
-          <div className="date-controls">
-            <button className="icon-btn" type="button" onClick={() => shiftMonth(-1)} aria-label="Previous month">←</button>
-            <strong>{months[month - 1]} {year}</strong>
-            <button className="icon-btn" type="button" onClick={() => shiftMonth(1)} aria-label="Next month">→</button>
+      <div className="calendar-layout">
+        <Card title="Church calendar">
+          <div className="calendar-toolbar">
+            <div className="date-controls">
+              <button className="icon-btn" type="button" onClick={() => shiftMonth(-1)} aria-label="Previous month">←</button>
+              <strong>{months[month - 1]} {year}</strong>
+              <button className="icon-btn" type="button" onClick={() => shiftMonth(1)} aria-label="Next month">→</button>
+            </div>
+            <button className="btn btn-outline btn-sm" type="button" onClick={() => { const now = localDate(); setMonth(Number(now.slice(5, 7))); setYear(now.slice(0, 4)); }}>Today</button>
           </div>
-          <button className="btn btn-outline btn-sm" type="button" onClick={() => { const now = localDate(); setMonth(Number(now.slice(5, 7))); setYear(now.slice(0, 4)); }}>Today</button>
-        </div>
-        <div className="calendar-grid">
-          {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day) => <div className="cal-head" key={day}>{day.slice(0, 3)}</div>)}
-          {cells.map((day, index) => {
-            const dayItems = day ? byDay.get(day) ?? [] : [];
-            const birthdayNames = day ? birthdaysByDay.get(day) ?? [] : [];
-            return (
-              <div className={`cal-day${day && isToday(day) ? " today" : ""}${!day ? " muted" : ""}`} key={`${year}-${month}-${index}`}>
-                {day && (
-                  <>
-                    <div className="cal-day-heading">
-                      <span className="cal-num">{day}</span>
-                      {birthdayNames.length > 0 && (
-                        <details className="cal-birthdays">
-                          <summary title={birthdayNames.join(", ")} aria-label={`Birthdays on ${months[month - 1]} ${day}: ${birthdayNames.length}`}>
-                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <path d="M12 8V6m0-2 1-2M4 20v-7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7M2 20h20M4 15c2 0 2 2 4 2s2-2 4-2 2 2 4 2 2-2 4-2" />
-                            </svg>
-                          </summary>
-                          <ul tabIndex={0} aria-label={`Birthdays on ${months[month - 1]} ${day}`}>
-                            {birthdayNames.map((name, index) => (
-                              <li key={`${name}-${index}`}>{name}</li>
-                            ))}
-                          </ul>
-                        </details>
+          <div className="calendar-grid">
+            {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day) => <div className="cal-head" key={day}>{day.slice(0, 3)}</div>)}
+            {cells.map((day, index) => {
+              const dayItems = day ? byDay.get(day) ?? [] : [];
+              const birthdayNames = day ? birthdaysByDay.get(day) ?? [] : [];
+              return (
+                <div className={`cal-day${day && isToday(day) ? " today" : ""}${!day ? " muted" : ""}`} key={`${year}-${month}-${index}`}>
+                  {day && (
+                    <>
+                      <div className="cal-day-heading">
+                        <span className="cal-num">{day}</span>
+                        {birthdayNames.length > 0 && (
+                          <details className="cal-birthdays">
+                            <summary title={birthdayNames.join(", ")} aria-label={`Birthdays on ${months[month - 1]} ${day}: ${birthdayNames.length}`}>
+                              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 8V6m0-2 1-2M4 20v-7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v7M2 20h20M4 15c2 0 2 2 4 2s2-2 4-2 2 2 4 2 2-2 4-2" />
+                              </svg>
+                            </summary>
+                            <ul tabIndex={0} aria-label={`Birthdays on ${months[month - 1]} ${day}`}>
+                              {birthdayNames.map((name, index) => (
+                                <li key={`${name}-${index}`}>{name}</li>
+                              ))}
+                            </ul>
+                          </details>
+                        )}
+                      </div>
+                      {dayItems.slice(0, 3).map((item) => (
+                        <button
+                          type="button"
+                          className={`cal-event ${item.kind}`}
+                          key={`${item.kind}-${item.id}`}
+                          title={item.title}
+                          aria-label={`${calendarKinds[item.kind]}: ${item.title}`}
+                          aria-haspopup="dialog"
+                          onClick={() => setDetails({ title: item.title, items: [item] })}
+                        >
+                          {item.title}
+                        </button>
+                      ))}
+                      {dayItems.length > 3 && (
+                        <button
+                          type="button"
+                          className="cal-more"
+                          aria-haspopup="dialog"
+                          onClick={() => setDetails({
+                            title: `${months[month - 1]} ${day}, ${year}`,
+                            items: dayItems.slice(3),
+                          })}
+                        >
+                          +{dayItems.length - 3} more
+                        </button>
                       )}
-                    </div>
-                    {dayItems.slice(0, 3).map((item) => (
-                      <button
-                        type="button"
-                        className={`cal-event ${item.kind}`}
-                        key={`${item.kind}-${item.id}`}
-                        title={item.title}
-                        aria-label={`${calendarKinds[item.kind]}: ${item.title}`}
-                        aria-haspopup="dialog"
-                        onClick={() => setDetails({ title: item.title, items: [item] })}
-                      >
-                        {item.title}
-                      </button>
-                    ))}
-                    {dayItems.length > 3 && (
-                      <button
-                        type="button"
-                        className="cal-more"
-                        aria-haspopup="dialog"
-                        onClick={() => setDetails({
-                          title: `${months[month - 1]} ${day}, ${year}`,
-                          items: dayItems.slice(3),
-                        })}
-                      >
-                        +{dayItems.length - 3} more
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            );
-          })}
-        </div>
-        <div className="calendar-legend">
-          <span><i className="legend-dot event" /> Church events</span>
-          <span><i className="legend-dot reservation" /> Reservations</span>
-          <span><i className="legend-dot announcement" /> Announcements</span>
-          <span><i className="legend-dot birthday" /> Birthdays</span>
-        </div>
-        {!items.length && !birthdaysByDay.size && <p className="empty">No scheduled activities for this month yet.</p>}
-      </Card>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <div className="calendar-legend">
+            <span><i className="legend-dot event" /> Church events</span>
+            <span><i className="legend-dot reservation" /> Reservations</span>
+            <span><i className="legend-dot announcement" /> Announcements</span>
+            <span><i className="legend-dot birthday" /> Birthdays</span>
+          </div>
+          {!items.length && !birthdaysByDay.size && <p className="empty">No scheduled activities for this month yet.</p>}
+        </Card>
+        <section ref={announcementSection} className="calendar-announcements" tabIndex={-1} aria-label="Announcements">
+          <Announcements data={data.announcementFeed} refresh={refresh} status={status} />
+        </section>
+      </div>
       <dialog
         className="modal portal-details"
         ref={dialog}

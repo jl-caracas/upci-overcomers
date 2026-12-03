@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { canPublishAnnouncements } from "./announcements";
 import { type Identity, RequestError, requirePermission, result } from "./chms";
 import { receiptBucket, siteKeys } from "./portal-data";
 
@@ -102,17 +103,22 @@ export async function portalAction(
   const { db, id, member } = user;
   const when = new Date().toISOString();
   switch (action) {
-    case "submit-announcement":
+    case "submit-announcement": {
       requirePermission(user, "announcement.submit");
+      const publish = canPublishAnnouncements(user);
       result(
         await db.from("announcements").insert({
           title: note(input, "title"),
           content: note(input, "content", 4000),
           event_date: date(input, "event_date", false),
           submitted_by_member_id: member.id,
+          status: publish ? "published" : "pending",
+          published_at: publish ? when : null,
+          decided_by: publish ? id : null,
         }),
       );
       return;
+    }
     case "review-announcement": {
       requirePermission(user, "announcement.review");
       if (!user.roles.includes("media_admin"))
