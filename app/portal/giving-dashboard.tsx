@@ -13,6 +13,7 @@ const shortPeso = new Intl.NumberFormat("en-PH", { notation: "compact", style: "
 const shortMonth = new Intl.DateTimeFormat("en-PH", { month: "short", timeZone: "UTC" });
 const dayTime = (day: string) => Date.parse(day + "T00:00:00Z");
 
+// Compare a period in progress with the same number of days in the previous period.
 function periodComparison(days: GivingDay[], today: string, current: string, previous: string) {
   const previousEnd = dayTime(previous) + (dayTime(today) - dayTime(current));
   const amount = days.reduce((sum, day) => {
@@ -33,6 +34,7 @@ function categoryTotals(days: GivingDay[]) {
   return { total, categories };
 }
 
+// Download the visible giving periods and amounts as a spreadsheet-friendly CSV file.
 function exportGiving(periods: ReturnType<typeof givingTrend>, scope: string, interval: GivingInterval) {
   const rows = ["Period starting,Verified giving (PHP)", ...periods.map(({ key, amount }) => `${key},${(amount / 100).toFixed(2)}`)];
   const url = URL.createObjectURL(new Blob([rows.join("\r\n")], { type: "text/csv" }));
@@ -116,6 +118,7 @@ function CategoryBreakdown({ days, period }: { days: GivingDay[]; period: string
   );
 }
 
+// Show the member’s own giving, with a church-wide view for accounts allowed to see it.
 export function GivingDashboard({ today, personal, church, canGive, canReport, canUpload, retry, openGiving }: {
   today: string;
   personal?: GivingData | null;
@@ -138,7 +141,7 @@ export function GivingDashboard({ today, personal, church, canGive, canReport, c
     <section className={styles.dashboard} aria-label="Giving and pledge analytics">
       <div className={styles.toolbar}>
         {canGive && canReport ? (
-          <div className={styles.segment} role="group" aria-label="Giving scope">
+          <div className="liquid-segments" role="group" aria-label="Giving scope">
             <button type="button" aria-pressed={personalView} onClick={() => { setScope("personal"); setSelected(""); }}>My giving</button>
             <button type="button" aria-pressed={!personalView} onClick={() => { setScope("church"); setSelected(""); }}>Church giving</button>
           </div>
@@ -213,7 +216,7 @@ function GivingFigures({ days, today, interval, selected, select, changeInterval
         <section className={styles.panel} aria-labelledby="giving-trend">
           <header className={styles.panelHeader}>
             <div><h2 id="giving-trend">Giving trend</h2><p>Verified contributions over time</p></div>
-            <div className={styles.segment} role="group" aria-label="Giving period">
+            <div className="liquid-segments" role="group" aria-label="Giving period">
               {intervals.map((value) => <button key={value} type="button" aria-pressed={interval === value} onClick={() => changeInterval(value)}>{value}</button>)}
             </div>
           </header>

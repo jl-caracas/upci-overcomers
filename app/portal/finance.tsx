@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import {
   givingCategories,
   installmentStatus,
@@ -14,6 +14,7 @@ import { GivingSlipScan } from "./giving-slip-scan";
 import { slipAmount, slipCategories, slipCents, type GivingSlip } from "./giving-slip";
 import {
   Action,
+  api,
   Badge,
   Card,
   dateLabel,
@@ -62,9 +63,20 @@ type Category = {
   code: string;
   classification: string;
 };
+type FinanceMember = Person & { member_number: string };
+type FinanceRow = GivingRow & {
+  members: FinanceMember | null;
+  contribution_allocations: {
+    id: string;
+    type_id: string;
+    amount_cents: number;
+    pledge_period_id: string | null;
+    event_fee_obligation_id: string | null;
+  }[];
+};
 type FinanceData = {
-  rows: GivingRow[];
-  people: (Person & { member_number: string })[];
+  rows: FinanceRow[];
+  people: FinanceMember[];
   types: Category[];
   pledgeTargets: {
     id: string;
@@ -123,6 +135,7 @@ function Balances({ title, rows }: { title: string; rows: Balance[] }) {
   );
 }
 
+// Show how verified giving is split by category and month.
 function GivingBreakdown({ data, today, showSpecial }: { data: GivingData; today: string; showSpecial: boolean }) {
   const [category, setCategory] = useState<GivingCategory>("pledge");
   const activeCategory = category === "special_pledge" && !showSpecial ? "pledge" : category;
@@ -140,12 +153,11 @@ function GivingBreakdown({ data, today, showSpecial }: { data: GivingData; today
 
   return (
     <Card title="Giving breakdown">
-      <div className="portal-tabs" role="group" aria-label="Giving categories">
+      <div className="liquid-segments" role="group" aria-label="Giving categories">
         {givingCategories.filter(([key]) => showSpecial || key !== "special_pledge").map(([key, label]) => (
           <button
             type="button"
             key={key}
-            className={"btn " + (activeCategory === key ? "btn-dark" : "btn-outline")}
             aria-pressed={activeCategory === key}
             onClick={() => setCategory(key)}
           >{label}</button>
@@ -177,6 +189,7 @@ function GivingBreakdown({ data, today, showSpecial }: { data: GivingData; today
   );
 }
 
+// Show members their own donations and let them upload or replace a GCash receipt when requested.
 export function MyGiving({
   data,
   refresh,
@@ -248,25 +261,46 @@ export function MyGiving({
   );
 }
 
-type GivingLine = { id: number; label?: string; type?: string; amount?: string };
+type GivingLine = {
+  id: number;
+  label?: string;
+  type?: string;
+  amount?: string;
+  pledgePeriod?: string;
+  feeObligation?: string;
+};
 
+// Each allocation assigns part of one gift to a category, pledge installment, or event fee.
 function Allocation({
   data,
   member,
   index,
   line,
   remove,
+  originalMember,
 }: {
   data: FinanceData;
   member: string;
   index: number;
   line: GivingLine;
   remove?: () => void;
+  originalMember?: string | null;
 }) {
   const categories = data.types.filter((row) => member || row.code === "offering");
   const initialType = categories.find((row) => row.id === line.type)?.id;
   const [type, setType] = useState(initialType ?? "");
   const selected = categories.find((row) => row.id === type);
+  const keepTarget = member === originalMember && type === line.type;
+  const pledgeOptions: [string, string][] = data.pledgeTargets
+    .filter((row) => row.pledges.member_id === member && row.pledges.type_id === type)
+    .map((row) => [row.id, row.pledges.title + " · " + row.due_month.slice(0, 7)]);
+  const feeOptions: [string, string][] = data.feeTargets
+    .filter((row) => row.member_id === member)
+    .map((row) => [row.id, row.event_fees.title]);
+  if (keepTarget && line.pledgePeriod && !pledgeOptions.some(([id]) => id === line.pledgePeriod))
+    pledgeOptions.push([line.pledgePeriod, "Current installment"]);
+  if (keepTarget && line.feeObligation && !feeOptions.some(([id]) => id === line.feeObligation))
+    feeOptions.push([line.feeObligation, "Current event obligation"]);
   return (
     <fieldset className="allocation stack-sm">
       <legend>Allocation {index + 1}{line.label ? " · " + line.label : ""}</legend>
@@ -294,16 +328,8 @@ function Allocation({
             label="Pledge installment"
             name="pledge_period"
             placeholder="Choose an installment"
-            options={data.pledgeTargets
-              .filter(
-                (row) =>
-                  row.pledges.member_id === member &&
-                  row.pledges.type_id === type,
-              )
-              .map((row) => [
-                row.id,
-                row.pledges.title + " · " + row.due_month.slice(0, 7),
-              ])}
+            defaultValue={keepTarget ? line.pledgePeriod : undefined}
+            options={pledgeOptions}
           />
         ) : (
           <input type="hidden" name="pledge_period" value="" />
@@ -314,9 +340,8 @@ function Allocation({
             label="Event obligation"
             name="fee_obligation"
             placeholder="Choose a collection"
-            options={data.feeTargets
-              .filter((row) => row.member_id === member)
-              .map((row) => [row.id, row.event_fees.title])}
+            defaultValue={keepTarget ? line.feeObligation : undefined}
+            options={feeOptions}
           />
         ) : (
           <input type="hidden" name="fee_obligation" value="" />
@@ -337,25 +362,42 @@ function Allocation({
   );
 }
 
-function RecordGiving({
+function ContributionForm({
   data,
-  refresh,
+  requestId,
+  original,
+  fixedMember,
+  onSaved,
 }: {
   data: FinanceData;
-  refresh: () => void;
+  requestId: string;
+  original?: FinanceRow;
+  fixedMember?: Person;
+  onSaved: (form: HTMLFormElement) => void;
 }) {
-  const [member, setMember] = useState("");
+  const [member, setMember] = useState(fixedMember?.id ?? original?.member_id ?? "");
   const [method, setMethod] = useState("cash");
-  const [lines, setLines] = useState<GivingLine[]>([{ id: 0 }]);
-  const [nextLine, setNextLine] = useState(1);
-  const [request, setRequest] = useState("");
+  const [lines, setLines] = useState<GivingLine[]>(() => original?.contribution_allocations.map((line, id) => ({
+    id,
+    type: line.type_id,
+    amount: slipAmount(line.amount_cents),
+    pledgePeriod: line.pledge_period_id ?? undefined,
+    feeObligation: line.event_fee_obligation_id ?? undefined,
+  })) ?? [{ id: 0 }]);
+  const [nextLine, setNextLine] = useState(lines.length);
   const [imported, setImported] = useState<{ id: number; date: string; member: string; query: string }>();
   const [scanPendingReview, setScanPendingReview] = useState(false);
+  const people = data.people;
+  const previousGiver = original?.members;
+  const memberOptions = previousGiver && !people.some((row) => row.id === previousGiver.id)
+    ? [...people, previousGiver]
+    : people;
 
+  // Use scanned values to fill the form for review. Select a member automatically only when exactly one name matches.
   function applySlip(draft: GivingSlip) {
     const normalize = (name: string) => name.normalize("NFC").trim().replaceAll("’", "'").replace(/\s+/g, " ").toLowerCase();
     const matches = data.people.filter((row) => normalize(person(row)) === normalize(draft.name));
-    const memberId = matches.length === 1 ? matches[0].id : "";
+    const memberId = fixedMember?.id ?? (matches.length === 1 ? matches[0].id : "");
     const allocations = slipCategories.flatMap(({ key, label, codes }) => {
       const cents = slipCents(draft.amounts[key]);
       if (!cents) return [];
@@ -369,75 +411,62 @@ function RecordGiving({
     setMethod(draft.method || "cash");
     setLines(allocations.map((allocation, index) => ({ id: nextLine + index, ...allocation })));
     setNextLine(nextLine + allocations.length);
-    if (!request) setRequest(crypto.randomUUID());
   }
 
   return (
-    <Card title="Record contribution">
-      <GivingSlipScan onApply={applySlip} />
+    <div className="stack">
+      {!original && <GivingSlipScan onApply={applySlip} />}
+      {original && <p className="muted">Saving a correction reverses the original entry and records a replacement.</p>}
       <Action
-        path="record-giving"
-        label="Save contribution"
+        path={original ? "correct-cash-giving" : "record-giving"}
+        label={original ? "Save correction" : "Save contribution"}
         reset={false}
-        onDone={() => {
-          setScanPendingReview(false);
-          setLines([{ id: nextLine }]);
-          setNextLine(nextLine + 1);
-          setRequest(crypto.randomUUID());
-          refresh();
-        }}
+        onDone={onSaved}
       >
-        <input type="hidden" name="request_id" value={request} />
-        <div
-          key={imported?.id}
-          className="form-grid"
-          onChange={() => {
-            if (!request) setRequest(crypto.randomUUID());
-          }}
-        >
-          <MemberPicker
+        <input type="hidden" name="request_id" value={requestId} />
+        {original && <RecordId id={original.id} />}
+        <div key={imported?.id} className="form-grid">
+          {fixedMember ? (
+            <div>
+              <p className="muted small">Giver</p>
+              <strong>{person(fixedMember)}</strong>
+              <input type="hidden" name="member" value={fixedMember.id} />
+            </div>
+          ) : <MemberPicker
             label="Giver"
             name="member"
             emptyLabel="Anonymous offering"
-            options={data.people.map((row) => [row.id, memberLabel(row)])}
+            options={memberOptions.map((row) => [row.id, memberLabel(row)])}
             required={method === "gcash"}
-            initialValue={imported?.member}
+            initialValue={imported?.member ?? original?.member_id ?? undefined}
             initialQuery={imported?.query}
-            onChange={(value) => {
-              setMember(value);
-              if (!request) setRequest(crypto.randomUUID());
-            }}
-          />
-          <Select
-            label="Payment method"
-            name="method"
-            defaultValue={method}
-            onChange={setMethod}
-            options={[
-              ["cash", "Cash"],
-              ["gcash", "GCash"],
-            ]}
-          />
+            onChange={setMember}
+          />}
+          {!original && (
+            <Select
+              label="Payment method"
+              name="method"
+              defaultValue={method}
+              onChange={setMethod}
+              options={[["cash", "Cash"], ["gcash", "GCash"]]}
+            />
+          )}
           <Field
             label="Giving date"
             name="given_on"
             type="date"
-            defaultValue={imported?.date ?? localDate()}
+            defaultValue={original?.given_on ?? imported?.date ?? localDate()}
             required
           />
           {method === "gcash" && (
             <Field label="GCash reference" name="reference" maxLength={100} />
           )}
+          {original && <Field label="Reference" name="reference" maxLength={100} defaultValue={original.reference ?? ""} />}
         </div>
         {imported?.query && !member && (
           <p className="form-message muted">Choose the matching member from the Giver list.</p>
         )}
-        <div
-          className="stack-sm"
-          onChange={() => {
-            if (!request) setRequest(crypto.randomUUID());
-          }}
-        >
+        <div className="stack-sm">
           {lines.map((line, i) => (
             <Allocation
               key={member + ":" + line.id}
@@ -445,6 +474,7 @@ function RecordGiving({
               member={member}
               index={i}
               line={line}
+              originalMember={original?.member_id}
               remove={
                 lines.length > 1
                   ? () => setLines(lines.filter((value) => value.id !== line.id))
@@ -475,123 +505,127 @@ function RecordGiving({
             Add allocation
           </button>
         </div>
-        <p className="muted form-message">
-          Cash is recorded as verified. GCash enters the receipt queue.
-        </p>
+        {original ? (
+          <Field label="Reason for correction" name="reason" required minLength={5} maxLength={1000} />
+        ) : (
+          <p className="muted form-message">Cash is recorded as verified. GCash enters the receipt queue.</p>
+        )}
+      </Action>
+    </div>
+  );
+}
+
+function PledgeForm({ data, fixedMember, onSaved }: {
+  data: FinanceData;
+  fixedMember?: Person;
+  onSaved: (form: HTMLFormElement) => void;
+}) {
+  const [frequency, setFrequency] = useState("monthly");
+  const memberOptions: [string, string][] = data.people.map((row) => [row.id, memberLabel(row)]);
+  return (
+    <Action
+      path="create-pledge"
+      label="Save pledge schedule"
+      reset={false}
+      onDone={onSaved}
+    >
+      <Field label="Pledge title" name="title" required />
+      {fixedMember ? (
+        <div>
+          <p className="muted small">Member</p>
+          <strong>{person(fixedMember)}</strong>
+          <input type="hidden" name="member" value={fixedMember.id} />
+        </div>
+      ) : <MemberPicker
+        label="Member"
+        name="member"
+        options={memberOptions}
+      />}
+      <Select
+        label="Contribution category"
+        name="type"
+        placeholder="Choose a pledge category"
+        options={data.types
+          .filter((type) => type.classification === "pledge")
+          .map((type) => [type.id, type.name])}
+      />
+      <div className="form-grid">
+        <Select
+          label="Pledge kind"
+          name="kind"
+          options={[
+            ["regular", "Regular"],
+            ["special", "Special"],
+          ]}
+        />
+        <Select
+          label="Frequency"
+          name="frequency"
+          onChange={setFrequency}
+          options={[
+            ["monthly", "Monthly"],
+            ["one_time", "One time"],
+          ]}
+        />
+        <Field
+          label="Start month"
+          name="start_month"
+          type="month"
+          defaultValue={localDate().slice(0, 7)}
+          required
+        />
+        {frequency === "monthly" && (
+          <Field
+            label="End month"
+            name="end_month"
+            type="month"
+            required
+          />
+        )}
+      </div>
+      <Field
+        label="Expected amount per installment (₱)"
+        name="amount"
+        type="number"
+        min=".01"
+        step=".01"
+        required
+      />
+    </Action>
+  );
+}
+
+function EventCollection({ data, refresh }: { data: FinanceData; refresh: () => void }) {
+  const memberOptions: [string, string][] = data.people.map((row) => [row.id, memberLabel(row)]);
+  return (
+    <Card title="Create event collection">
+      <Action
+        path="create-fee"
+        label="Save event collection"
+        onDone={refresh}
+      >
+        <Field label="Collection name" name="title" required />
+        <Field
+          label="Amount per participant (₱)"
+          name="amount"
+          type="number"
+          min=".01"
+          step=".01"
+          required
+        />
+        <MemberPicker
+          label="Participants"
+          name="participants"
+          options={memberOptions}
+          multiple
+          allOptionName="all_participants"
+        />
       </Action>
     </Card>
   );
 }
 
-function FinanceSetup({
-  data,
-  refresh,
-  permissions,
-}: {
-  data: FinanceData;
-  refresh: () => void;
-  permissions: string[];
-}) {
-  const [frequency, setFrequency] = useState("monthly");
-  const memberOptions: [string, string][] = data.people.map((row) => [row.id, memberLabel(row)]);
-  return (
-    <div className="grid2">
-      {permissions.includes("finance.pledges") && (
-        <Card title="Assign a pledge">
-          <Action
-            path="create-pledge"
-            label="Save pledge schedule"
-            reset={false}
-            onDone={refresh}
-          >
-            <Field label="Pledge title" name="title" required />
-            <MemberPicker
-              label="Member"
-              name="member"
-              options={memberOptions}
-            />
-            <Select
-              label="Contribution category"
-              name="type"
-              options={data.types
-                .filter((type) => type.classification === "pledge")
-                .map((type) => [type.id, type.name])}
-            />
-            <div className="form-grid">
-              <Select
-                label="Pledge kind"
-                name="kind"
-                options={[
-                  ["regular", "Regular"],
-                  ["special", "Special"],
-                ]}
-              />
-              <Select
-                label="Frequency"
-                name="frequency"
-                onChange={setFrequency}
-                options={[
-                  ["monthly", "Monthly"],
-                  ["one_time", "One time"],
-                ]}
-              />
-              <Field
-                label="Start month"
-                name="start_month"
-                type="month"
-                defaultValue={localDate().slice(0, 7)}
-                required
-              />
-              {frequency === "monthly" && (
-                <Field
-                  label="End month"
-                  name="end_month"
-                  type="month"
-                  required
-                />
-              )}
-            </div>
-            <Field
-              label="Expected amount per installment (₱)"
-              name="amount"
-              type="number"
-              min=".01"
-              step=".01"
-              required
-            />
-          </Action>
-        </Card>
-      )}
-      {permissions.includes("finance.event_fees") && (
-        <Card title="Create event collection">
-          <Action
-            path="create-fee"
-            label="Save event collection"
-            onDone={refresh}
-          >
-            <Field label="Collection name" name="title" required />
-            <Field
-              label="Amount per participant (₱)"
-              name="amount"
-              type="number"
-              min=".01"
-              step=".01"
-              required
-            />
-            <MemberPicker
-              label="Participants"
-              name="participants"
-              options={memberOptions}
-              multiple
-              allOptionName="all_participants"
-            />
-          </Action>
-        </Card>
-      )}
-    </div>
-  );
-}
-
+// Ask Finance to confirm the received transfer or record why a receipt was rejected.
 function Review({ row, refresh }: { row: GivingRow; refresh: () => void }) {
   const [decision, setDecision] = useState("");
   return (
@@ -634,6 +668,196 @@ function Review({ row, refresh }: { row: GivingRow; refresh: () => void }) {
   );
 }
 
+function FinanceDialog({
+  title,
+  children,
+  onClose,
+}: {
+  title: string;
+  children: ReactNode;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useId();
+  useEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialog}
+      className="modal portal-details finance-dialog"
+      aria-labelledby={heading}
+      onClose={onClose}
+    >
+      <div className="modal-header">
+        <h2 className="modal-title" id={heading}>{title}</h2>
+        <button className="modal-close" type="button" aria-label="Close form" onClick={() => dialog.current?.close()}>×</button>
+      </div>
+      <div className="modal-body">{children}</div>
+    </dialog>
+  );
+}
+
+type FinanceForm =
+  | { kind: "contribution"; requestId: string }
+  | { kind: "correction"; requestId: string; original: FinanceRow }
+  | { kind: "pledge" };
+
+function canCorrectContribution(row: FinanceRow, permissions: readonly string[]) {
+  return permissions.includes("finance.record") && permissions.includes("finance.reverse") &&
+    row.method === "cash" && row.status === "verified" && !reversed(row);
+}
+
+// The Directory already owns the profile dialog. Open Finance tasks above that profile.
+export function MemberFinanceActions({ member, status, refresh }: {
+  member: Person;
+  status: Status;
+  refresh: () => void;
+}) {
+  const [form, setForm] = useState<FinanceForm | { kind: "ledger" } | null>(null);
+  const [page, setPage] = useState(1);
+  const [notice, setNotice] = useState("");
+  const canRecord = status.roles.includes("finance_admin") && status.permissions.includes("finance.record");
+  const canPledge = status.roles.includes("finance_admin") && status.permissions.includes("finance.pledges");
+  const canRead = status.roles.includes("finance_admin") &&
+    (canRecord || status.permissions.includes("finance.verify"));
+  const activeForm = form?.kind === "pledge" ? (canPledge ? form : null)
+    : form?.kind === "ledger" ? (canRead ? form : null)
+    : form?.kind === "correction" ? (canRecord && canCorrectContribution(form.original, status.permissions) ? form : null)
+    : canRecord ? form : null;
+
+  function open(next: FinanceForm | { kind: "ledger" }) {
+    setPage(1);
+    setNotice("");
+    setForm(next);
+  }
+
+  function saved(submitted: HTMLFormElement, message: string) {
+    submitted.closest("dialog")?.close();
+    setNotice(message);
+    refresh();
+  }
+
+  if (!canRead && !canPledge) return null;
+
+  return (
+    <div className="stack-sm">
+      <div className="finance-actions">
+        {canRecord && (
+          <button className="btn btn-dark" type="button" aria-haspopup="dialog"
+            onClick={() => open({ kind: "contribution", requestId: crypto.randomUUID() })}>
+            Add contribution
+          </button>
+        )}
+        {canPledge && (
+          <button className="btn btn-outline" type="button" aria-haspopup="dialog" onClick={() => open({ kind: "pledge" })}>
+            Add pledge
+          </button>
+        )}
+        {canRead && (
+          <button className="btn btn-outline" type="button" aria-haspopup="dialog" onClick={() => open({ kind: "ledger" })}>
+            View contributions
+          </button>
+        )}
+      </div>
+      {notice && <p role="status" className="form-message">{notice}</p>}
+      {activeForm && (
+        <FinanceDialog
+          title={activeForm.kind === "pledge" ? "Add pledge"
+            : activeForm.kind === "ledger" ? "Contributions for " + person(member)
+            : activeForm.kind === "correction" ? "Edit cash contribution" : "Add contribution"}
+          onClose={() => setForm(null)}
+        >
+          <MemberFinanceData key={member.id + ":" + page} memberId={member.id} page={page}>
+            {(data) => {
+              if (activeForm.kind === "pledge")
+                return <PledgeForm data={data} fixedMember={member} onSaved={(submitted) => saved(submitted, "Pledge schedule saved.")} />;
+              if (activeForm.kind === "ledger")
+                return (
+                  <div className="stack">
+                    <p className="muted small">Verified cash contributions can be corrected here. Manage GCash receipts in Finance.</p>
+                    <Table
+                      label="Member contributions"
+                      columns={["Date", "Method", "Amount", "Status", "Actions"]}
+                      rows={data.rows.map((row) => [
+                        dateLabel(row.given_on),
+                        row.method === "gcash" ? "GCash" : "Cash",
+                        peso(row.amount_cents),
+                        <Badge key="status" value={reversed(row) ? "reversed" : row.status} />,
+                        canCorrectContribution(row, status.permissions) && (
+                          <button key="edit" type="button" className="btn btn-outline"
+                            onClick={() => setForm({ kind: "correction", requestId: crypto.randomUUID(), original: row })}>
+                            Edit contribution
+                          </button>
+                        ),
+                      ])}
+                      empty="No contributions on this page."
+                    />
+                    {(page > 1 || data.rows.length === 50) && (
+                      <div className="between gap8">
+                        <button type="button" className="btn btn-outline" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+                        <span>Page {page}</span>
+                        <button type="button" className="btn btn-outline" disabled={data.rows.length < 50} onClick={() => setPage(page + 1)}>Next</button>
+                      </div>
+                    )}
+                  </div>
+                );
+              const original = activeForm.kind === "correction" ? activeForm.original : undefined;
+              return (
+                <div className="stack">
+                  {original && (
+                    <div>
+                      <button type="button" className="btn btn-outline" onClick={() => setForm({ kind: "ledger" })}>
+                        Back to contributions
+                      </button>
+                    </div>
+                  )}
+                  <ContributionForm data={data} requestId={activeForm.requestId} original={original}
+                    fixedMember={member} onSaved={(submitted) => saved(submitted, original ? "Contribution corrected." : "Contribution saved.")} />
+                </div>
+              );
+            }}
+          </MemberFinanceData>
+        </FinanceDialog>
+      )}
+    </div>
+  );
+}
+
+function MemberFinanceData({ memberId, page, children }: {
+  memberId: string;
+  page: number;
+  children: (data: FinanceData) => ReactNode;
+}) {
+  const [data, setData] = useState<FinanceData>();
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = new URLSearchParams({ member: memberId, page: String(page) });
+    api<FinanceData>("finance?" + query, undefined, controller.signal)
+      .then(setData)
+      .catch((reason) => {
+        if (!controller.signal.aborted)
+          setError(reason instanceof Error ? reason.message : "Finance details could not be loaded.");
+      });
+    return () => controller.abort();
+  }, [memberId, page, attempt]);
+
+  if (error) return (
+    <div className="stack">
+      <p className="form-error" role="alert">{error}</p>
+      <div><button type="button" className="btn btn-outline" onClick={() => {
+        setError("");
+        setAttempt(attempt + 1);
+      }}>Try again</button></div>
+    </div>
+  );
+  return data ? children(data) : <p className="muted" role="status">Loading Finance details…</p>;
+}
+
+// Organize Finance work into transactions, pledges and fees, and reports.
 export function Finance({
   data,
   refresh,
@@ -653,8 +877,14 @@ export function Finance({
 }) {
   const [tab, setTab] = useState("giving");
   const [filter, setFilter] = useState("all");
+  const [form, setForm] = useState<FinanceForm | null>(null);
+  const [notice, setNotice] = useState("");
   const ledgerRows = data.rows.filter((row) => filter === "all" || row.status === filter);
   const allowed = status.permissions;
+  const canRecord = allowed.includes("finance.record");
+  const canReverse = allowed.includes("finance.reverse");
+  const canCorrect = canRecord && canReverse && status.roles.includes("finance_admin");
+  const canAssignPledge = allowed.includes("finance.pledges");
   const today = localDate();
   const currentMonth = today.slice(0, 7);
   const verifiedDays = data.analytics ?? data.rows
@@ -666,21 +896,41 @@ export function Finance({
     .reduce((sum, day) => sum + Number(day.total_cents), 0);
   const receiptRequests = data.rows.filter((row) => row.status === "pending_receipt").length;
   const pendingVerification = data.rows.filter((row) => row.status === "pending_verification").length;
+
+  function openForm(next: FinanceForm) {
+    setNotice("");
+    setForm(next);
+  }
+
+  function saved(submitted: HTMLFormElement, message: string) {
+    submitted.closest("dialog")?.close();
+    setNotice(message);
+    refresh();
+  }
+
   return (
     <div className="stack">
-      {data.analytics && (
-        <>
-          <GivingSummary days={data.analytics} showSpecial />
-          <GivingAnalytics days={data.analytics} today={today} church />
-        </>
+      {(canRecord || canAssignPledge) && (
+        <div className="finance-actions">
+          {canRecord && (
+            <button
+              className="btn btn-dark"
+              type="button"
+              aria-haspopup="dialog"
+              onClick={() => openForm({ kind: "contribution", requestId: crypto.randomUUID() })}
+            >
+              Add contribution
+            </button>
+          )}
+          {canAssignPledge && (
+            <button className="btn btn-outline" type="button" aria-haspopup="dialog" onClick={() => openForm({ kind: "pledge" })}>
+              Add pledge
+            </button>
+          )}
+        </div>
       )}
-      <div className="grid4 kpis finance-kpis">
-        <Metric label="Total verified" value={peso(verifiedTotal)} hint={data.analytics ? "All-time verified contributions" : "On this ledger page"} icon="▣" />
-        <Metric label="Verified this month" value={peso(verifiedThisMonth)} hint={data.analytics ? "Current calendar month" : "On this ledger page"} icon="▥" />
-        <Metric label="Receipt requests" value={String(receiptRequests)} hint="On this ledger page" icon="↥" />
-        <Metric label="Pending verification" value={String(pendingVerification)} hint="On this ledger page" icon="◷" />
-      </div>
-      <div className="portal-tabs" aria-label="Finance views">
+      {notice && <p className="form-message" role="status">{notice}</p>}
+      <div className="liquid-segments" role="group" aria-label="Finance views">
         {[
           ["giving", "Transactions"],
           ["setup", "Pledges & fees"],
@@ -689,7 +939,7 @@ export function Finance({
           <button
             type="button"
             key={key}
-            className={"btn " + (tab === key ? "btn-dark" : "btn-outline")}
+            aria-pressed={tab === key}
             onClick={() => setTab(key)}
           >
             {label}
@@ -698,10 +948,110 @@ export function Finance({
       </div>
       {tab === "giving" && (
         <>
-          {allowed.includes("finance.record") && (
-            <RecordGiving data={data} refresh={refresh} />
-          )}
-          {allowed.includes("finance.record") && (
+          <Card title="Giving ledger">
+            {canCorrect && (
+              <p className="muted small">Edit verified cash contributions directly from the ledger. GCash follows the receipt review process.</p>
+            )}
+            <Select
+              label="Status filter"
+              name="filter"
+              onChange={setFilter}
+              options={[
+                ["all", "All recent entries"],
+                ["pending_receipt", "Receipt needed"],
+                ["pending_verification", "Awaiting Finance review"],
+                ["verified", "Verified"],
+                ["rejected", "Rejected"],
+              ]}
+            />
+            {ledgerRows.length ? (
+              <ScrollRegion key={`${page}:${filter}`} label="Giving ledger entries">
+                {ledgerRows.map((row) => {
+                  const giver = row.members ?? data.people.find((entry) => entry.id === row.member_id);
+                  const giverName = row.member_id ? (giver ? person(giver) : "Recorded member") : "Anonymous offering";
+                  const isReversed = reversed(row);
+                  const isVerified = row.status === "verified" && !isReversed;
+                  const reviewReceipt = row.status === "pending_verification" && allowed.includes("finance.verify");
+                  const reverseEntry = isVerified && canReverse;
+                  const hasDetails = row.reference || row.rejection_reason || row.current_receipt_id || reviewReceipt || reverseEntry;
+                  const summary = (
+                    <>
+                      <strong>{giverName}</strong>
+                      <span>{row.method === "gcash" ? "GCash" : "Cash"}</span>
+                      <span>{dateLabel(row.given_on)}</span>
+                      <span>{peso(row.amount_cents)}</span>
+                      <Badge value={isReversed ? "reversed" : row.status} />
+                    </>
+                  );
+                  return (
+                    <article className="record ledger-entry" key={row.id}>
+                      {hasDetails ? (
+                        <details>
+                          <summary className="ledger-summary">
+                            {summary}
+                            <span aria-hidden="true" className="ledger-disclosure">⌄</span>
+                          </summary>
+                          <div className="stack-sm record-details">
+                            {row.reference && <p>Reference {row.reference}</p>}
+                            {row.rejection_reason && <p className="form-error">{row.rejection_reason}</p>}
+                            {row.current_receipt_id && <div><ReceiptLink id={row.id} /></div>}
+                            {reviewReceipt && <Review row={row} refresh={refresh} />}
+                            {reverseEntry && (
+                              <Action
+                                path="reverse-giving"
+                                label="Reverse contribution"
+                                style="outline"
+                                onDone={refresh}
+                              >
+                                <RecordId id={row.id} />
+                                <Field label="Reason for reversal" name="reason" required minLength={5} />
+                              </Action>
+                            )}
+                          </div>
+                        </details>
+                      ) : (
+                        <div className="ledger-summary">{summary}</div>
+                      )}
+                      {canCorrect && canCorrectContribution(row, allowed) && (
+                        <button
+                          className="btn btn-outline"
+                          type="button"
+                          aria-haspopup="dialog"
+                          onClick={() => openForm({
+                            kind: "correction",
+                            original: row,
+                            requestId: crypto.randomUUID(),
+                          })}
+                        >
+                          Edit contribution
+                        </button>
+                      )}
+                    </article>
+                  );
+                })}
+              </ScrollRegion>
+            ) : (
+              <p className="muted">No entries match this filter on this page.</p>
+            )}
+            <div className="between">
+              <button
+                className="btn btn-outline"
+                disabled={page <= 1}
+                onClick={() => setPage(page - 1)}
+              >
+                Previous
+              </button>
+              <span className="muted">Page {page}</span>
+              <button
+                className="btn btn-outline"
+                disabled={data.rows.length < 50}
+                onClick={() => setPage(page + 1)}
+              >
+                Next
+              </button>
+            </div>
+          </Card>
+          {canRecord && (
             <Card title="Contribution categories">
               <Action
                 path="create-category"
@@ -735,104 +1085,29 @@ export function Finance({
               </Action>
             </Card>
           )}
-          <Card title="Giving ledger">
-            <Select
-              label="Status filter"
-              name="filter"
-              onChange={setFilter}
-              options={[
-                ["all", "All recent entries"],
-                ["pending_receipt", "Receipt needed"],
-                ["pending_verification", "Awaiting Finance review"],
-                ["verified", "Verified"],
-                ["rejected", "Rejected"],
-              ]}
-            />
-            {ledgerRows.length ? (
-              <ScrollRegion key={`${page}:${filter}`} label="Giving ledger entries">
-                {ledgerRows.map((row) => (
-                  <details className="record" key={row.id}>
-                    <summary className="ledger-summary">
-                      <strong>
-                        {row.member_id
-                          ? person(
-                              data.people.find(
-                                (entry) => entry.id === row.member_id,
-                              ) || {
-                                first_name: "Recorded",
-                                last_name: "member",
-                              },
-                            )
-                          : "Anonymous offering"}
-                      </strong>
-                      <span>{dateLabel(row.given_on)}</span>
-                      <span>{peso(row.amount_cents)}</span>
-                      <Badge value={reversed(row) ? "reversed" : row.status} />
-                    </summary>
-                    <div className="stack-sm record-details">
-                      <p>
-                        {row.method === "gcash" ? "GCash" : "Cash"}
-                        {row.reference && " · Reference " + row.reference}
-                      </p>
-                      {row.rejection_reason && (
-                        <p className="form-error">{row.rejection_reason}</p>
-                      )}
-                      {row.current_receipt_id && (
-                        <div>
-                          <ReceiptLink id={row.id} />
-                        </div>
-                      )}
-                      {row.status === "pending_verification" &&
-                        allowed.includes("finance.verify") && (
-                          <Review row={row} refresh={refresh} />
-                        )}
-                      {row.status === "verified" &&
-                        !reversed(row) &&
-                        allowed.includes("finance.reverse") && (
-                          <Action
-                            path="reverse-giving"
-                            label="Reverse contribution"
-                            style="outline"
-                            onDone={refresh}
-                          >
-                            <RecordId id={row.id} />
-                            <Field
-                              label="Reason for reversal"
-                              name="reason"
-                              required
-                              minLength={5}
-                            />
-                          </Action>
-                        )}
-                    </div>
-                  </details>
-                ))}
-              </ScrollRegion>
-            ) : (
-              <p className="muted">No entries match this filter on this page.</p>
-            )}
-            <div className="between">
-              <button
-                className="btn btn-outline"
-                disabled={page <= 1}
-                onClick={() => setPage(page - 1)}
-              >
-                Previous
-              </button>
-              <span className="muted">Page {page}</span>
-              <button
-                className="btn btn-outline"
-                disabled={data.rows.length < 50}
-                onClick={() => setPage(page + 1)}
-              >
-                Next
-              </button>
-            </div>
-          </Card>
         </>
       )}
-      {tab === "setup" && (
-        <FinanceSetup data={data} refresh={refresh} permissions={allowed} />
+      {tab === "setup" && allowed.includes("finance.event_fees") && (
+        <EventCollection data={data} refresh={refresh} />
+      )}
+      {form?.kind === "pledge" && canAssignPledge && (
+        <FinanceDialog title="Add pledge" onClose={() => setForm(null)}>
+          <PledgeForm data={data} onSaved={(submitted) => saved(submitted, "Pledge schedule saved.")} />
+        </FinanceDialog>
+      )}
+      {form && form.kind !== "pledge" && canRecord && (form.kind !== "correction" || canCorrect) && (
+        <FinanceDialog
+          key={form.requestId}
+          title={form.kind === "correction" ? "Edit cash contribution" : "Add contribution"}
+          onClose={() => setForm(null)}
+        >
+          <ContributionForm
+            data={data}
+            requestId={form.requestId}
+            original={form.kind === "correction" ? form.original : undefined}
+            onSaved={(submitted) => saved(submitted, form.kind === "correction" ? "Contribution corrected." : "Contribution saved.")}
+          />
+        </FinanceDialog>
       )}
       {tab === "report" && (
         <Card title="Verified collections">
@@ -890,6 +1165,18 @@ export function Finance({
           />
         </Card>
       )}
+      {data.analytics && (
+        <>
+          <GivingSummary days={data.analytics} showSpecial />
+          <GivingAnalytics days={data.analytics} today={today} church />
+        </>
+      )}
+      <div className="grid4 kpis finance-kpis">
+        <Metric label="Total verified" value={peso(verifiedTotal)} hint={data.analytics ? "All-time verified contributions" : "On this ledger page"} icon="▣" />
+        <Metric label="Verified this month" value={peso(verifiedThisMonth)} hint={data.analytics ? "Current calendar month" : "On this ledger page"} icon="▥" />
+        <Metric label="Receipt requests" value={String(receiptRequests)} hint="On this ledger page" icon="↥" />
+        <Metric label="Pending verification" value={String(pendingVerification)} hint="On this ledger page" icon="◷" />
+      </div>
     </div>
   );
 }

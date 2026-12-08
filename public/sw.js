@@ -15,6 +15,7 @@ self.addEventListener("activate", (event) => {
   })());
 });
 
+// Keep copies of scanner software files so they can be reused offline. Portal records stay out of this cache.
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || event.request.headers.has("Range") ||
@@ -31,6 +32,7 @@ self.addEventListener("fetch", (event) => {
   })());
 });
 
+// Show a phone notification even when the portal is closed.
 self.addEventListener("push", (event) => {
   const text = event.data?.text();
   let notification;
@@ -39,7 +41,7 @@ self.addEventListener("push", (event) => {
   } catch {
     // Earlier deployments sent a short string.
   }
-  event.waitUntil(self.registration.showNotification("Overcomers Church", {
+  event.waitUntil(self.registration.showNotification(notification?.title ?? "Overcomers Church", {
     body: notification?.body ?? (text === "enabled"
       ? "Phone push notifications are working."
       : "You have a new update in the member portal."),
@@ -48,6 +50,7 @@ self.addEventListener("push", (event) => {
   }));
 });
 
+// Take the member to the notification inbox when they tap an alert.
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil((async () => {

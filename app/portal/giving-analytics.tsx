@@ -6,6 +6,7 @@ import { peso } from "./ui";
 
 const intervals: GivingInterval[] = ["weekly", "monthly", "quarterly", "yearly"];
 
+// Add all verified giving within each category and display the totals in pesos.
 export function GivingSummary({ days, showSpecial }: { days: GivingDay[]; showSpecial: boolean }) {
   return (
     <section className="card stack">
@@ -25,6 +26,7 @@ export function GivingSummary({ days, showSpecial }: { days: GivingDay[]; showSp
   );
 }
 
+// Group verified gifts by the selected time period so people can compare giving over time.
 export function GivingAnalytics({ days, today, church = false }: { days: GivingDay[]; today: string; church?: boolean }) {
   const [interval, setInterval] = useState<GivingInterval>("monthly");
   const [selected, setSelected] = useState("");
@@ -32,6 +34,7 @@ export function GivingAnalytics({ days, today, church = false }: { days: GivingD
   const periods = givingTrend(days, today, interval);
   const current = periods[periods.length - 1];
   const previous = periods[periods.length - 2];
+  // Hovering previews a period. Clicking keeps that period selected after the pointer moves away.
   const active = periods.find((period) => period.key === (hovered || selected)) ?? current;
   const max = Math.max(0, ...periods.map((period) => period.amount));
   const change = previous.amount > 0 ? (current.amount - previous.amount) / previous.amount : null;
@@ -49,7 +52,7 @@ export function GivingAnalytics({ days, today, church = false }: { days: GivingD
           <strong className="giving-analytics-total">{peso(current.amount)}</strong>
           <p className="card-desc">{comparison}</p>
         </div>
-        <div className="giving-intervals" role="group" aria-label="Giving analytics period">
+        <div className="liquid-segments" role="group" aria-label="Giving analytics period">
           {intervals.filter((value) => church || value !== "weekly").map((value) => (
             <button key={value} type="button" aria-pressed={interval === value} onClick={() => {
               setInterval(value);

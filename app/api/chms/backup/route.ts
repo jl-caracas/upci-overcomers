@@ -15,6 +15,7 @@ const headers = {
   "X-Content-Type-Options": "nosniff",
 };
 
+// Check administrator access before preparing a private database or file download.
 export async function POST(request: NextRequest) {
   let directory: string | undefined;
   const kind = request.nextUrl.searchParams.get("kind");

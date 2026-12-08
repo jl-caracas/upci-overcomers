@@ -31,6 +31,7 @@ function endpointBody(subscription: PushSubscription) {
   return body;
 }
 
+// Remove this device from the portal’s alert list and turn off its browser subscription.
 export async function disableDeviceNotifications() {
   if (!supported()) return;
   const manager = windowPushManager() ?? (await navigator.serviceWorker.getRegistration())?.pushManager;
@@ -43,6 +44,7 @@ export async function disableDeviceNotifications() {
   }
 }
 
+// Let a member enable, disable, or test phone alerts on their current device.
 export function DeviceNotifications() {
   const [ready, setReady] = useState<{ manager: PushManager; key: Uint8Array<ArrayBuffer> }>();
   const [enabled, setEnabled] = useState(false);
@@ -52,6 +54,7 @@ export function DeviceNotifications() {
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
+      // On iPhone and iPad, the portal needs to be opened from the Home Screen to enable alerts.
       if (appleMobile() && !installed()) {
         setMessage("On iPhone or iPad, add Overcomers to your Home Screen in Safari. Open it from the Home Screen to enable phone alerts.");
         return;
@@ -67,6 +70,7 @@ export function DeviceNotifications() {
           api<{ publicKey: string }>("push-settings", undefined, controller.signal),
         ]);
         const subscription = await manager.getSubscription();
+        // Check whether a subscription already on this device is registered to the signed-in account.
         const saved = subscription
           ? await api<{ enabled: boolean }>("device-notification-status", endpointBody(subscription), controller.signal)
           : null;

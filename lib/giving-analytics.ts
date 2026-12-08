@@ -16,6 +16,7 @@ export const monthLabel = (month: string) =>
   new Intl.DateTimeFormat("en-PH", { month: "short", year: "numeric", timeZone: "UTC" })
     .format(new Date(month.slice(0, 7) + "-01T00:00:00Z"));
 
+// Find the start date of the week, month, quarter, or year that contains a gift.
 export function givingPeriodKey(day: string, interval: GivingInterval) {
   const date = new Date(day + "T00:00:00Z");
   if (interval === "weekly") {
@@ -31,6 +32,7 @@ export function givingPeriodKey(day: string, interval: GivingInterval) {
   return year + "-" + month + "-01";
 }
 
+// Add giving by period and include empty periods so the chart has a continuous timeline.
 export function givingTrend(days: GivingDay[], today: string, interval: GivingInterval) {
   const length = { weekly: 8, monthly: 12, quarterly: 8, yearly: 5 }[interval];
   const months = { weekly: 0, monthly: 1, quarterly: 3, yearly: 12 }[interval];
@@ -71,6 +73,7 @@ export function monthlyGiving(days: GivingDay[], category: "tithes" | "offering"
   return [...totals].sort(([left], [right]) => right.localeCompare(left));
 }
 
+// Mark a fully paid pledge complete, an unpaid past installment missed, or the rest pending.
 export function installmentStatus(dueMonth: string, expected: number, paid: number, currentMonth: string) {
   if (Number(paid) >= Number(expected)) return "done";
   return dueMonth.slice(0, 7) < currentMonth ? "missed" : "pending";

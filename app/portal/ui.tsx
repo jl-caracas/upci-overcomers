@@ -2,6 +2,9 @@
 
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
+export const portalPermissionsChanged = "chms-portal-permissions-changed";
+
+// Send a request to the portal server and turn failures into messages the screen can handle.
 export async function api<T>(
   path: string,
   body?: FormData,
@@ -14,12 +17,14 @@ export async function api<T>(
     signal,
   });
   const data = await response.json();
-  if (!response.ok)
+  if (!response.ok) {
+    if (data.code === "permission_denied") window.dispatchEvent(new Event(portalPermissionsChanged));
     throw new ApiError(
       data.error || "The request could not be completed.",
       response.status,
       data.code,
     );
+  }
   return data as T;
 }
 
@@ -204,6 +209,7 @@ export function Select({
   );
 }
 
+// Let staff search for members and select the right record without typing its database ID.
 export function MemberPicker({
   label,
   name,
@@ -414,6 +420,7 @@ export function MemberPicker({
   );
 }
 
+// Reuse the same form behavior for saving, showing errors, and refreshing after a successful change.
 export function Action({
   path,
   label,
@@ -425,7 +432,7 @@ export function Action({
   path: string;
   label: string;
   children?: ReactNode;
-  onDone: () => void;
+  onDone: (form: HTMLFormElement) => void;
   reset?: boolean;
   style?: "dark" | "outline" | "purple";
 }) {
@@ -442,7 +449,7 @@ export function Action({
       if (reset) form.reset();
       setFailed(false);
       setMessage("Saved.");
-      onDone();
+      onDone(form);
     } catch (error) {
       setFailed(true);
       setMessage(

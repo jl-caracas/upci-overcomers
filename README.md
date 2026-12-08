@@ -2,12 +2,21 @@
 
 Next.js frontend for the Overcomers prototype and the Supabase CHMS V4 database. The public site is at `/` and the member portal is at `/portal`.
 
+## Capstone documentation
+
+- [Requirements, user flows, and wireframes](docs/requirements.md)
+- [API and integration reference](docs/api.md)
+- [Portal user guide](docs/user-guide.md)
+- [Defense rehearsal and test commands](docs/defense.md)
+
 ## Set up the existing Supabase project
 
-1. Keep the four installed V4 migrations. Run [005_nextjs_portal.sql](supabase/005_nextjs_portal.sql), [006_giving_analytics.sql](supabase/006_giving_analytics.sql), [007_web_push.sql](supabase/007_web_push.sql), [008_event_collection_all_members.sql](supabase/008_event_collection_all_members.sql), and [009_reservation_manager.sql](supabase/009_reservation_manager.sql) in order if they have not been applied. These migrations add server-only portal functions and leave existing records intact.
+For a fresh Supabase project, apply [foundation](supabase/001_foundation.sql), [integrity and security](supabase/002_integrity_and_security.sql), [reporting and notifications](supabase/003_reporting_and_notifications.sql), and [reference data and storage](supabase/004_reference_data_and_storage.sql) first. Create `.env.local` from [the environment template](.env.example) when setting up a new checkout.
+
+1. Keep the four installed V4 migrations. Run [005_nextjs_portal.sql](supabase/005_nextjs_portal.sql), [006_giving_analytics.sql](supabase/006_giving_analytics.sql), [007_web_push.sql](supabase/007_web_push.sql), [008_event_collection_all_members.sql](supabase/008_event_collection_all_members.sql), [009_reservation_manager.sql](supabase/009_reservation_manager.sql), [010_specific_notifications.sql](supabase/010_specific_notifications.sql), and [011_cash_contribution_corrections.sql](supabase/011_cash_contribution_corrections.sql) in order if they have not been applied. These migrations add server-only portal functions and leave existing records intact.
 2. Keep your existing Supabase URL and public key in `.env.local`. Add the project’s **server-only** service-role key as `SUPABASE_SERVICE_ROLE_KEY`, and a stable random secret as `CHMS_PIN_PEPPER`. Generate the PIN secret with `openssl rand -hex 32`. Do not rotate it casually because the PIN verifiers are derived using that secret. The same environment variables are needed for a Vercel deployment.
 3. In Supabase Auth, enable the email provider and **Allow new users to sign up**. For the prototype, turn off **Confirm Email** so password registration can start a session immediately. Existing users can still request a sign-in code if the Magic Link template includes `{{ .Token }}`. The portal requests sign-in codes with automatic user creation disabled.
-4. New registrations wait for membership approval. Once signed in, a Membership Administrator or Super Administrator can use **Member Management → Approve a registered account** to link the Auth identity to a member by matching email or user ID. Verify the registrant’s identity before approving. The link assigns the `member` role. Bootstrap the first Super Administrator in Supabase and assign other administrative roles separately through **Security & roles**. Pastor is a church position and grants booking review through the existing database rules.
+4. New registrations wait for membership approval. Once signed in, a Membership Administrator or Super Administrator can use **Member Management → Approve a registered account** to link the Auth identity to a member by matching email or user ID. Verify the registrant’s identity before approving. The link assigns the `member` role. Bootstrap the first Super Administrator in Supabase and assign other administrative roles separately through **Security & roles**. Editing member records requires the Membership Administrator role on the account. Booking decisions require the Reservation Manager or Super Administrator role.
 
 The Supabase service key and PIN pepper belong in local or deployment secrets. The project archive does not contain either value.
 
@@ -26,7 +35,9 @@ For quick sign-in with the seeded demo accounts, set `DEMO_MODE=true` in `.env.l
 
 In **Finance → Transactions → Record contribution → Scan paper record**, Tesseract locates the printed template and TrOCR reads the cropped handwritten fields on the device. The first scan downloads about 68 MB of quantized model weights and tokenizer data, plus the browser runtime. The PWA caches the OCR assets for reuse. After one online scan, OCR can work in an already-open Finance session while offline. Loading portal data and saving contributions require connectivity.
 
-When TrOCR is unavailable or its reads disagree, the scanner uses Tesseract for those fields. Review the recognized values, select the correct member if the name has no unique match, and confirm the imported data before saving.
+Keep all four paper corners in the photo and move the slip close enough to read the handwriting. The scanner straightens the slip automatically when it can locate the writing boxes. If alignment fails, mark the paper corners clockwise from the top left and choose **Scan aligned slip**. Amounts from the **Others** box require a contribution category in the Finance form.
+
+Tesseract checks TrOCR suggestions and reads fields that TrOCR cannot parse. Review flagged values, select the correct member if the name has no unique match, and confirm the imported data before saving.
 
 ## On-demand backups
 
@@ -43,7 +54,14 @@ The SQL dump covers the `public`, `app_private`, `auth`, and `storage` schemas. 
 - **Authentication.** Sign in with an approved account and unlock with your six-digit portal PIN. Admin tools require the assigned role or permission. An unlinked or inactive account cannot access member data.
 - **Giving.** In separate member and Finance sessions, record a cash envelope with two allocations, then record GCash. Check that the GCash amount is excluded from verified reports until approval. Upload fictional receipt evidence as the giver, reject it with a reason, upload a replacement on the same record, and verify it after simulating the external transfer check. Compare the verified report and pledge balance after each step.
 - **Phone push notifications.** On iPhone and iPad, add the portal to the Home Screen and open it from its icon. Open the bell, choose **Enable on this device**, and allow notifications. Check for the test notification on the phone. Close the app while staying signed in and record a test GCash gift for that account from a different Finance session. The GCash workflow sends a phone alert when it creates an inbox update. Web Push runs on the existing backend and browser push services.
+- **Church notifications.** In a test project, publish a sample announcement and check that its title and message appear in the Activity inbox and on an enabled phone. Check the daily job with a member birthday and an outstanding monthly pledge. Running the job again on the same date should leave one birthday message for that day and one pledge reminder for the month.
 - **Reservations.** Under **Security & Roles**, grant **Reservation Manager** to the account responsible for bookings. Submit overlapping whole-building requests as a member. Approve one as a Reservation Manager or Super Administrator, then confirm the other cannot also be approved. Approval access follows the Reservation Manager and Super Administrator roles.
 - **Church management.** Review announcements, calendar, birthdays, family and department assignments, ministries, prayer assignments, role changes and audit records.
 
-Giving records use integer centavos. Receipt links are short-lived and issued only after server-side authorization. Reports and pledge balances use the V4 verified-only views. Public content uses an explicit list of website fields. The portal has no Attendance or Prayer Request routes. Automated pledge reminders and offline access to member records are not implemented. Use the Supabase dashboard to provision the first administrative identity.
+Giving records use integer centavos. Receipt links are short-lived and issued only after server-side authorization. Reports and pledge balances use the V4 verified-only views. Public content uses an explicit list of website fields. The portal has no Attendance or Prayer Request routes. Offline access to member records is not implemented. Use the Supabase dashboard to provision the first administrative identity.
+
+## Scheduled notifications
+
+Apply migration 010 before deploying the app. Set a server-only `CRON_SECRET` in the Vercel production environment, using a generated value such as `openssl rand -hex 32`. [Vercel Cron Jobs](https://vercel.com/docs/schedules/cron-jobs/manage-cron-jobs) call `/api/cron/notifications` starting at 8 a.m. Manila time each day. On another host, schedule an equivalent GET with `Authorization: Bearer <CRON_SECRET>`. Phone alerts require each member to enable notifications on their device.
+
+Published announcements send immediately to members with calendar access. The daily job names active members whose birthday falls on that date and sends one monthly reminder to members with an outstanding active monthly pledge, starting on the Friday before the last Sunday. The pledge reminder includes the due date and asks GCash payers to send their receipt through Giving.

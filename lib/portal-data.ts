@@ -1,7 +1,9 @@
-import { canCreateBackup, type Identity, RequestError, requirePermission, result } from "./chms";
+import { canCreateBackup, type Identity, RequestError, requirePermission, result, uuid } from "./chms";
 import { canPublishAnnouncements } from "./announcements";
+import { canOpenMemberManagement } from "./member-permissions";
 import { type GivingDay } from "./giving-analytics";
 
+// Only these fields may be shared with visitors on the public website.
 export const siteKeys = [
   "site_name",
   "hero_title",
@@ -10,8 +12,9 @@ export const siteKeys = [
   "location",
 ] as const;
 export const receiptBucket = "chms-gcash-receipts";
+const givingReversals = "contribution_reversals!contribution_reversals_contribution_id_fkey(id)";
 const givingFields =
-  "id,member_id,method,status,amount_cents,given_on,reference,current_receipt_id,rejection_reason,contribution_reversals(id)";
+  `id,member_id,method,status,amount_cents,given_on,reference,current_receipt_id,rejection_reason,${givingReversals}`;
 const memberFields =
   "id,member_number,first_name,last_name,birth_date,email,contact,membership_type,status";
 
@@ -26,6 +29,7 @@ type AnalyticsContribution = {
   }[];
 };
 
+// Get verified giving totals for one member or, for authorized reports, for the whole church.
 async function readGivingAnalytics(user: Identity, memberId: string | null): Promise<GivingDay[]> {
   const response = await user.db.rpc("chms_giving_analytics", { p_member: memberId });
   if (user.auth || response.error?.code !== "PGRST202") return result(response);
@@ -38,7 +42,7 @@ async function readGivingAnalytics(user: Identity, memberId: string | null): Pro
   do {
     const records = user.db
       .from("contributions")
-      .select("id,given_on,contribution_reversals(id),contribution_allocations(amount_cents,contribution_types(code),pledge_periods(pledges(kind)))")
+      .select(`id,given_on,${givingReversals},contribution_allocations(amount_cents,contribution_types(code),pledge_periods(pledges(kind)))`)
       .eq("status", "verified")
       .lte("given_on", today)
       .order("id")
@@ -93,6 +97,7 @@ async function readAnnouncementFeed(user: Identity) {
   return { rows, review };
 }
 
+// Pick the records for the requested portal screen and check access before returning them.
 export async function portalData(
   user: Identity,
   section: string,
@@ -104,8 +109,14 @@ export async function portalData(
       requirePermission(user, "member.directory");
       return readAnnouncementFeed(user);
     }
-    case "calendar": {
-      requirePermission(user, "member.directory");
+    case "calendar":
+    case "booking-calendar": {
+      const booking = section === "booking-calendar";
+      if (booking) {
+        if (!user.permissions.includes("reservation.approve")) requirePermission(user, "reservation.request");
+      } else {
+        requirePermission(user, "member.directory");
+      }
       const month = Number(query.get("month"));
       if (!Number.isInteger(month) || month < 1 || month > 12)
         throw new RequestError("Choose a month.");
@@ -118,6 +129,13 @@ export async function portalData(
       const until = `${nextYear}-${String(nextMonth).padStart(2, "0")}-01`;
       const startsInManila = `${from}T00:00:00+08:00`;
       const endsInManila = `${until}T00:00:00+08:00`;
+      const approved = db
+        .from("reservations")
+        .select("id,title,purpose,starts_at,ends_at")
+        .eq("status", "approved")
+        .lt("starts_at", endsInManila)
+        .gt("ends_at", startsInManila)
+        .order("starts_at");
       const [events, reservations, announcements, birthdays, announcementFeed] =
         await Promise.all([
           db
@@ -127,14 +145,7 @@ export async function portalData(
             .or(`ends_at.gt.${startsInManila},and(ends_at.is.null,starts_at.gte.${startsInManila})`)
             .order("starts_at")
             .limit(100),
-          db
-            .from("reservations")
-            .select("id,title,purpose,starts_at,ends_at")
-            .eq("status", "approved")
-            .lt("starts_at", endsInManila)
-            .gt("ends_at", startsInManila)
-            .order("starts_at")
-            .limit(100),
+          booking ? approved : approved.limit(100),
           db
             .from("announcements")
             .select("id,title,content,event_date")
@@ -143,14 +154,14 @@ export async function portalData(
             .lt("event_date", until)
             .order("event_date")
             .limit(100),
-          db.rpc("chms_birthdays", { p_month: month }),
-          query.get("include") === "announcement-feed" ? readAnnouncementFeed(user) : undefined,
+          booking ? undefined : db.rpc("chms_birthdays", { p_month: month }),
+          !booking && query.get("include") === "announcement-feed" ? readAnnouncementFeed(user) : undefined,
         ]);
       return {
         events: result(events),
         reservations: result(reservations),
         announcements: result(announcements),
-        birthdays: result(birthdays),
+        birthdays: birthdays ? result(birthdays) : undefined,
         announcementFeed,
       };
     }
@@ -299,13 +310,23 @@ export async function portalData(
         unreadCount: unread.count ?? unreadRows.length,
       };
     }
-    case "members": {
+    case "member-record": {
       requirePermission(user, "members.manage");
+      const memberId = uuid(query.get("id") || "");
+      const record = result(
+        await db.from("members").select(memberFields).eq("id", memberId).maybeSingle(),
+      );
+      if (!record) throw new RequestError("Member record not found.", 404);
+      return record;
+    }
+    case "members": {
+      if (!canOpenMemberManagement(user.permissions)) requirePermission(user, "members.manage");
+      const canEdit = user.permissions.includes("members.manage");
       const [people, families, departments, ministries, positions] =
         await Promise.all([
           db
             .from("members")
-            .select(memberFields)
+            .select(canEdit ? memberFields : "id,member_number,first_name,last_name")
             .order("last_name")
             .order("id"),
           db.from("families").select("id,name").order("name"),
@@ -341,10 +362,29 @@ export async function portalData(
         requirePermission(user, "finance.reports");
         return { analytics: await readGivingAnalytics(user, null) };
       }
+      const memberFilter = query.get("member");
+      const targetMember = memberFilter === null ? null : uuid(memberFilter);
       const records = db
         .from("contributions")
-        .select(givingFields)
+        .select(`${givingFields},members(id,first_name,last_name,member_number),contribution_allocations(id,type_id,amount_cents,pledge_period_id,event_fee_obligation_id)`)
         .neq("status", "draft");
+      const peopleQuery = db.from("members")
+        .select("id,first_name,last_name,member_number")
+        .eq("status", "active")
+        .order("last_name");
+      const pledgeQuery = db.from("pledge_periods")
+        .select("id,due_month,pledges!inner(member_id,type_id,title,active)")
+        .eq("pledges.active", true)
+        .order("due_month", { ascending: false });
+      const feeQuery = db.from("event_fee_obligations")
+        .select("id,member_id,event_fees!inner(title)")
+        .order("created_at", { ascending: false });
+      if (targetMember) {
+        records.eq("member_id", targetMember);
+        peopleQuery.eq("id", targetMember);
+        pledgeQuery.eq("pledges.member_id", targetMember);
+        feeQuery.eq("member_id", targetMember);
+      }
       const financeLedger =
         user.permissions.includes("finance.record") ||
         user.permissions.includes("finance.verify");
@@ -358,7 +398,7 @@ export async function portalData(
       const year = query.get("year") || new Date().getFullYear().toString();
       if (!/^20\d{2}$/.test(year))
         throw new RequestError("Select a year between 2000 and 2099.");
-      const canViewAnalytics = user.permissions.includes("finance.reports");
+      const canViewAnalytics = !targetMember && user.permissions.includes("finance.reports");
       const [giving, people, types, pledges, fees, report, analytics] = await Promise.all([
         financeLedger
           ? records
@@ -366,26 +406,15 @@ export async function portalData(
               .order("id")
               .range((financePage - 1) * 50, financePage * 50 - 1)
           : Promise.resolve({ data: [], error: null }),
-        db
-          .from("members")
-          .select("id,first_name,last_name,member_number")
-          .eq("status", "active")
-          .order("last_name"),
+        peopleQuery,
         db
           .from("contribution_types")
           .select("id,name,code,classification")
           .eq("active", true)
           .order("name"),
-        db
-          .from("pledge_periods")
-          .select("id,due_month,pledges!inner(member_id,type_id,title,active)")
-          .eq("pledges.active", true)
-          .order("due_month", { ascending: false }),
-        db
-          .from("event_fee_obligations")
-          .select("id,member_id,event_fees!inner(title)")
-          .order("created_at", { ascending: false }),
-        user.permissions.includes("finance.reports")
+        pledgeQuery,
+        feeQuery,
+        canViewAnalytics
           ? db.rpc("chms_report", {
               p_from: year + "-01-01",
               p_before: Number(year) + 1 + "-01-01",

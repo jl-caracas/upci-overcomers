@@ -29,6 +29,7 @@ import {
 import { Finance, MyGiving, type GivingData } from "./finance";
 import { GivingDashboard } from "./giving-dashboard";
 import { type GivingDay } from "@/lib/giving-analytics";
+import { canOpenMemberManagement } from "@/lib/member-permissions";
 import {
   Action,
   api,
@@ -41,6 +42,7 @@ import {
   memberLabel,
   MemberPicker,
   person,
+  portalPermissionsChanged,
   Select,
   type Status,
   Table,
@@ -84,6 +86,7 @@ function fetchSection(path: string, signal: AbortSignal) {
   return api<unknown>(path, undefined, signal);
 }
 
+// Reuse recent results when switching sections and cancel old requests when the user changes views or filters.
 function useSectionLoad(
   path: string,
   { cache, saveSection, recheck }: SectionLoader,
@@ -219,6 +222,7 @@ function SimpleLogin({ refresh }: { refresh: () => void }) {
   );
 }
 
+// Handle password sign-in and registration. New accounts still need membership approval.
 function PortalLogin({ refresh }: { refresh: () => void }) {
   const [mode, setMode] = useState<"sign-in" | "register" | "code" | "waiting">("sign-in");
   const [busy, setBusy] = useState(false);
@@ -296,6 +300,7 @@ function MembershipPending({ back }: { back: () => void }) {
   );
 }
 
+// Send a sign-in code by email and check the code the member enters.
 function EmailLogin({ refresh, back }: { refresh: () => void; back: () => void }) {
   const [email, setEmail] = useState("");
   const [codeSent, setCodeSent] = useState(false);
@@ -428,6 +433,7 @@ type DashboardOverview = {
   church?: { analytics: GivingDay[] } | null;
 };
 
+// Load only the giving and church updates that this account is allowed to see.
 async function fetchOverview(path: string, signal: AbortSignal): Promise<DashboardOverview> {
   const read = <T,>(endpoint: string) => api<T>(endpoint, undefined, signal).catch((error) => {
     if (error instanceof ApiError && [401, 423].includes(error.status)) throw error;
@@ -444,6 +450,7 @@ async function fetchOverview(path: string, signal: AbortSignal): Promise<Dashboa
   return { announcements, calendar, giving, church };
 }
 
+// Show giving, upcoming events, announcements, and shortcuts in one place.
 function Dashboard({
   status,
   available,
@@ -538,6 +545,7 @@ function Dashboard({
 }
 
 type SiteData = { rows: { key: string; value: string }[] };
+// Let staff with website access edit the text that appears on the public site.
 function SiteEditor({
   data,
   refresh,
@@ -595,6 +603,7 @@ type SecurityData = {
     created_at: string;
   }[];
 };
+// Give authorized staff access to roles, the audit history, and backup controls.
 function Security({
   data,
   refresh,
@@ -625,7 +634,15 @@ function Security({
         <Action
           path="change-role"
           label="Save role assignment"
-          onDone={refresh}
+          onDone={() => {
+            refresh();
+            window.dispatchEvent(new Event(portalPermissionsChanged));
+            if ("BroadcastChannel" in window) {
+              const channel = new BroadcastChannel(portalPermissionsChanged);
+              channel.postMessage(null);
+              channel.close();
+            }
+          }}
         >
           <div className="form-grid">
             <MemberPicker
@@ -671,6 +688,7 @@ function Security({
   );
 }
 
+// Load the active portal section and refresh it when the page number or filters change.
 function Section({ view, status, initialPrayer, focusAnnouncements, refresh, ...loader }: SectionProps) {
   const [lastLoaded, setLastLoaded] = useState<{ path: string; entry: SectionEntry; status: Status }>();
   const [page, setPage] = useState(1);
@@ -736,6 +754,7 @@ function Section({ view, status, initialPrayer, focusAnnouncements, refresh, ...
     case "directory":
       section = (
         <Directory
+          {...shared}
           data={data as ComponentProps<typeof Directory>["data"]}
           page={page}
           setPage={setPage}
@@ -795,6 +814,7 @@ function Section({ view, status, initialPrayer, focusAnnouncements, refresh, ...
   return <div className="stack">{section}</div>;
 }
 
+// Let keyboard users move between buttons in the bottom navigation with the arrow keys.
 function moveDockFocus(event: ReactKeyboardEvent<HTMLElement>) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -807,6 +827,7 @@ function moveDockFocus(event: ReactKeyboardEvent<HTMLElement>) {
   buttons[next].focus();
 }
 
+// Check the session and show sign-in, PIN unlock, or the sections available to the member.
 export default function Portal() {
   const [status, setStatus] = useState<Status | null>();
   const [demoMode, setDemoMode] = useState<boolean>();
@@ -821,6 +842,7 @@ export default function Portal() {
   const [inboxRevision, setInboxRevision] = useState(0);
   const inboxId = useId();
   const statusRequest = useRef<AbortController>(null);
+  const lastStatus = useRef<Status | null>(null);
   const inboxRequest = useRef<AbortController>(null);
   const seenInboxRows = useRef(new Set<string>());
   const inboxDisclosure = useRef<HTMLDivElement>(null);
@@ -849,13 +871,16 @@ export default function Portal() {
     setInboxNotice(null);
     setInboxOpen(false);
   }, []);
-  const recheck = useCallback(() => {
+  const checkStatus = useCallback((background: boolean, replace = false) => {
+    if (background && !replace && statusRequest.current) return;
     statusRequest.current?.abort();
     const controller = new AbortController();
     statusRequest.current = controller;
     api<Status>("status", undefined, controller.signal)
       .then((value) => {
         if (controller.signal.aborted) return;
+        if (background && JSON.stringify(value) === JSON.stringify(lastStatus.current)) return;
+        lastStatus.current = value;
         refreshSections();
         if (!value.unlocked || !value.permissions.includes("notifications.read_self")) {
           resetInbox();
@@ -866,6 +891,8 @@ export default function Portal() {
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
+        if (background && !(error instanceof ApiError && [401, 403, 423].includes(error.status))) return;
+        lastStatus.current = null;
         refreshSections();
         setStatus(null);
         resetInbox();
@@ -878,8 +905,12 @@ export default function Portal() {
               ? error.message
               : "Portal unavailable.",
         );
+      })
+      .finally(() => {
+        if (statusRequest.current === controller) statusRequest.current = null;
       });
   }, [refreshSections, resetInbox]);
+  const recheck = useCallback(() => checkStatus(false), [checkStatus]);
   useEffect(() => {
     recheck();
     const controller = new AbortController();
@@ -895,6 +926,40 @@ export default function Portal() {
       statusRequest.current?.abort();
     };
   }, [recheck]);
+  const unlocked = status?.unlocked;
+  useEffect(() => {
+    if (!unlocked) return;
+    const check = () => checkStatus(true, true);
+    const checkVisible = () => {
+      if (document.visibilityState === "visible") checkStatus(true);
+    };
+    const channel = "BroadcastChannel" in window ? new BroadcastChannel(portalPermissionsChanged) : null;
+    channel?.addEventListener("message", check);
+    window.addEventListener(portalPermissionsChanged, check);
+    window.addEventListener("focus", checkVisible);
+    document.addEventListener("visibilitychange", checkVisible);
+    return () => {
+      channel?.close();
+      window.removeEventListener(portalPermissionsChanged, check);
+      window.removeEventListener("focus", checkVisible);
+      document.removeEventListener("visibilitychange", checkVisible);
+    };
+  }, [unlocked, checkStatus]);
+  const watchingPrivilegedEdits = Boolean(unlocked && (
+    (view === "finance" && status?.permissions.includes("finance.record")) ||
+    (["directory", "members", "prayer"].includes(view) &&
+      (status?.permissions.includes("members.manage") || status?.roles.includes("finance_admin")))
+  ));
+  const watchingFinanceGrant = Boolean(unlocked && view === "dashboard" && !status?.roles.includes("finance_admin"));
+  useEffect(() => {
+    if (!watchingPrivilegedEdits && !watchingFinanceGrant) return;
+    const check = () => {
+      if (document.visibilityState === "visible") checkStatus(true);
+    };
+    check();
+    const timer = window.setInterval(check, watchingPrivilegedEdits ? 5_000 : 15_000);
+    return () => window.clearInterval(timer);
+  }, [watchingPrivilegedEdits, watchingFinanceGrant, checkStatus]);
   useEffect(() => {
     if (!canReadNotifications) return;
     const controller = new AbortController();
@@ -1002,6 +1067,7 @@ export default function Portal() {
       if (canReadNotifications) await disableDeviceNotifications().catch(() => {});
       await api("sign-out", new FormData());
       statusRequest.current?.abort();
+      lastStatus.current = null;
       setStatus(null);
       refreshSections();
       resetInbox();
@@ -1074,7 +1140,7 @@ export default function Portal() {
     );
 
   const canReadDirectory = status.permissions.includes("member.directory");
-  const canManageMembers = status.permissions.includes("members.manage");
+  const canManageMembers = canOpenMemberManagement(status.permissions);
   const available = modules.filter(
     (module) =>
       !module.permission || status.permissions.includes(module.permission) ||
@@ -1089,7 +1155,8 @@ export default function Portal() {
   const unreadCount = inbox?.unreadCount ?? 0;
   return (
     <div className="shell">
-      <header className="topbar">
+      <a className="skip-link" href="#portal-content">Skip to main content</a>
+      <header className="topbar liquid-header">
         <div className="top-left">
           <Link href="/" className="portal-home" aria-label="Overcomers Church homepage">
             <Image className="brand-mark" src="/overcomers/app-icon-192.png" alt="" width={38} height={38} />
@@ -1160,7 +1227,7 @@ export default function Portal() {
           )}
         </div>
       </header>
-      <main className="content">
+      <main className="content" id="portal-content" tabIndex={-1}>
         {active.key !== "dashboard" && (
           <div className="page-top">
             <h1 className="page-title">{title}</h1>

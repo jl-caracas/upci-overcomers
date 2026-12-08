@@ -2,8 +2,10 @@
 
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { canPublishAnnouncements } from "@/lib/announcements";
+import { MemberFinanceActions } from "./finance";
 import {
   Action,
+  api,
   Badge,
   Card,
   dateLabel,
@@ -71,6 +73,7 @@ function CollapsibleForm({
   );
 }
 
+// Show church announcements and give authorized staff a way to review or publish them.
 function Announcements({
   data,
   refresh,
@@ -144,24 +147,59 @@ function Announcements({
   );
 }
 
+// Let members request the building and authorized staff decide pending requests.
 export function Reservations({
   data,
   refresh,
 }: Update & { data: { rows: Booking[]; review: boolean; request: boolean } }) {
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [startTime, setStartTime] = useState("");
+  const [endTime, setEndTime] = useState("");
+  const [calendarRevision, setCalendarRevision] = useState(0);
+
+  function refreshBookings() {
+    refresh();
+    setCalendarRevision((current) => current + 1);
+  }
+
+  function chooseDate(date: string) {
+    setStartDate(date);
+    setEndDate(date);
+  }
+
   return (
     <div className="stack">
+      <BookingCalendar selected={startDate} onSelect={data.request ? chooseDate : undefined} revision={calendarRevision} />
       {data.request && (
         <Card title="Request the church building">
           <Action
             path="request-reservation"
             label="Send request"
-            onDone={refresh}
+            onDone={() => {
+              chooseDate("");
+              setStartTime("");
+              setEndTime("");
+              refreshBookings();
+            }}
           >
             <Field label="Activity name" name="title" required maxLength={200} />
             <Field label="Purpose">
               <textarea name="purpose" required maxLength={1000} />
             </Field>
-            <DateRange requiredEnd />
+            <div className="form-grid">
+              <Field label="Start date" type="date" value={startDate} required onChange={(event) => {
+                const value = event.target.value;
+                if (!endDate || endDate === startDate || endDate < value) setEndDate(value);
+                setStartDate(value);
+              }} />
+              <Field label="Start time (Manila)" type="time" value={startTime} required onChange={(event) => setStartTime(event.target.value)} />
+              <Field label="End date" type="date" value={endDate} min={startDate || undefined} required onChange={(event) => setEndDate(event.target.value)} />
+              <Field label="End time (Manila)" type="time" value={endTime} min={startDate === endDate ? startTime || undefined : undefined}
+                required onChange={(event) => setEndTime(event.target.value)} />
+            </div>
+            <input type="hidden" name="starts_at" value={startDate && startTime ? startDate + "T" + startTime : ""} />
+            <input type="hidden" name="ends_at" value={endDate && endTime ? endDate + "T" + endTime : ""} />
           </Action>
         </Card>
       )}
@@ -191,7 +229,7 @@ export function Reservations({
                   <Action
                     path="review-reservation"
                     label="Save decision"
-                    onDone={refresh}
+                    onDone={refreshBookings}
                   >
                     <RecordId id={row.id} />
                     <div className="form-grid">
@@ -223,7 +261,7 @@ export function Reservations({
   );
 }
 
-function DateRange({ requiredEnd = false }: { requiredEnd?: boolean }) {
+function DateRange() {
   return (
     <div className="form-grid">
       <Field
@@ -236,7 +274,6 @@ function DateRange({ requiredEnd = false }: { requiredEnd?: boolean }) {
         label="Ends (Manila time)"
         name="ends_at"
         type="datetime-local"
-        required={requiredEnd}
       />
     </div>
   );
@@ -261,6 +298,201 @@ type CalendarItem = CalendarRow & {
   description?: string | null;
 };
 
+type CalendarSchedule = {
+  events: (CalendarRow & { description: string | null })[];
+  reservations: (CalendarRow & { purpose: string })[];
+  announcements: (CalendarRow & { content: string })[];
+};
+
+const calendarWeekdays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const months = Array.from({ length: 12 }, (_, i) =>
+  new Intl.DateTimeFormat("en", { month: "long", timeZone: "UTC" }).format(
+    new Date(Date.UTC(2000, i, 1)),
+  ),
+);
+
+function calendarMonth(year: string, month: number) {
+  const yearNumber = Number(year);
+  const firstDay = new Date(Date.UTC(yearNumber, month - 1, 1));
+  const daysInMonth = new Date(Date.UTC(yearNumber, month, 0)).getUTCDate();
+  const leadingDays = (firstDay.getUTCDay() + 6) % 7;
+  const cells = Array.from({ length: Math.ceil((leadingDays + daysInMonth) / 7) * 7 }, (_, index) => {
+    const day = index - leadingDays + 1;
+    return day > 0 && day <= daysInMonth ? day : null;
+  });
+  const monthPrefix = `${year}-${String(month).padStart(2, "0")}`;
+  return { cells, daysInMonth, monthPrefix };
+}
+
+function calendarItems(data: CalendarSchedule, year: string, month: number) {
+  const items: CalendarItem[] = [
+    ...data.events.map((row) => ({ ...row, kind: "event" as const })),
+    ...data.reservations.map((row) => ({
+      ...row,
+      kind: "reservation" as const,
+      description: row.purpose,
+    })),
+    ...data.announcements.map((row) => ({
+      ...row,
+      kind: "announcement" as const,
+      description: row.content,
+    })),
+  ].sort((a, b) =>
+    (a.starts_at || a.event_date || "").localeCompare(
+      b.starts_at || b.event_date || "",
+    ),
+  );
+  const { daysInMonth, monthPrefix } = calendarMonth(year, month);
+  // Place each item on every calendar day it covers, using Manila time.
+  const byDay = new Map<number, CalendarItem[]>();
+  for (const item of items) {
+    const start = item.starts_at ? localDate(new Date(item.starts_at)) : item.event_date;
+    if (!start) continue;
+    const end = item.ends_at ? localDate(new Date(new Date(item.ends_at).getTime() - 1)) : start;
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const date = `${monthPrefix}-${String(day).padStart(2, "0")}`;
+      if (date < start || date > end) continue;
+      const entries = byDay.get(day) ?? [];
+      entries.push(item);
+      byDay.set(day, entries);
+    }
+  }
+  return { byDay, items };
+}
+
+function CalendarToolbar({ month, year, onChange }: {
+  month: number;
+  year: string;
+  onChange: (month: number, year: string) => void;
+}) {
+  function shiftMonth(delta: number) {
+    const next = new Date(Date.UTC(Number(year), month - 1 + delta, 1));
+    onChange(next.getUTCMonth() + 1, String(next.getUTCFullYear()));
+  }
+  return (
+    <div className="calendar-toolbar">
+      <div className="date-controls">
+        <button className="icon-btn" type="button" onClick={() => shiftMonth(-1)} disabled={year === "2000" && month === 1} aria-label="Previous month">←</button>
+        <strong>{months[month - 1]} {year}</strong>
+        <button className="icon-btn" type="button" onClick={() => shiftMonth(1)} disabled={year === "2099" && month === 12} aria-label="Next month">→</button>
+      </div>
+      <button className="btn btn-outline btn-sm" type="button" onClick={() => {
+        const today = localDate();
+        onChange(Number(today.slice(5, 7)), today.slice(0, 4));
+      }}>Today</button>
+    </div>
+  );
+}
+
+function BookingCalendar({ selected, onSelect, revision }: {
+  selected: string;
+  onSelect?: (date: string) => void;
+  revision: number;
+}) {
+  const today = localDate();
+  const [monthKey, setMonthKey] = useState(today.slice(0, 7));
+  const [inspected, setInspected] = useState(today);
+  const [attempt, setAttempt] = useState(0);
+  const [response, setResponse] = useState<{ key: string; data: CalendarSchedule } | { key: string; error: string }>();
+  const [year, monthNumber] = monthKey.split("-");
+  const month = Number(monthNumber);
+  const key = monthKey + ":" + revision + ":" + attempt;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api<CalendarSchedule>(`booking-calendar?year=${year}&month=${month}`, undefined, controller.signal)
+      .then((data) => {
+        if (!controller.signal.aborted) setResponse({ key, data });
+      })
+      .catch((reason) => {
+        if (!controller.signal.aborted) setResponse({
+          key,
+          error: reason instanceof Error ? reason.message : "The booking calendar could not be loaded.",
+        });
+      });
+    return () => controller.abort();
+  }, [key, month, year]);
+
+  const current = response?.key === key ? response : undefined;
+  const schedule = current && "data" in current ? calendarItems(current.data, year, month).byDay : undefined;
+  const date = inspected.startsWith(monthKey + "-") ? inspected : monthKey + "-01";
+  const entries = schedule?.get(Number(date.slice(-2))) ?? [];
+  const { cells } = calendarMonth(year, month);
+
+  return (
+    <Card title="Booking calendar">
+      <CalendarToolbar month={month} year={year} onChange={(nextMonth, nextYear) => {
+        setMonthKey(nextYear + "-" + String(nextMonth).padStart(2, "0"));
+      }} />
+      {onSelect && <p className="muted small">Select a day to check its schedule and fill the request dates.</p>}
+      <div className="booking-calendar-layout">
+        <div className="stack-sm">
+          <div className="calendar-grid">
+            {calendarWeekdays.map((day) => <div className="cal-head" key={day}>{day}</div>)}
+            {cells.map((day, index) => {
+              if (!day) return <div key={index} aria-hidden="true" />;
+              const dayDate = monthKey + "-" + String(day).padStart(2, "0");
+              const items = schedule?.get(day) ?? [];
+              const booked = items.some((item) => item.kind === "reservation");
+              const hasEvents = items.some((item) => item.kind !== "reservation");
+              const indicators = [booked && "Approved bookings", hasEvents && "Church events or announcements"].filter(Boolean);
+              return (
+                <button type="button" key={index} className="cal-day booking-day"
+                  aria-label={[dateLabel(dayDate), ...indicators].join(", ")}
+                  aria-pressed={date === dayDate}
+                  aria-current={today === dayDate ? "date" : undefined}
+                  data-picked={selected === dayDate || undefined}
+                  onClick={() => {
+                    setInspected(dayDate);
+                    onSelect?.(dayDate);
+                  }}>
+                  <span>{day}</span>
+                  <span className="booking-day-dots" aria-hidden="true">
+                    {booked && <i className="legend-dot reservation" />}
+                    {hasEvents && <i className="legend-dot event" />}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="calendar-legend booking-legend">
+            <span><i className="legend-dot reservation" /> Approved bookings</span>
+            <span><i className="legend-dot event" /> Events and announcements</span>
+          </div>
+        </div>
+        <div className="booking-day-details stack-sm" aria-live="polite">
+          <h3>{dateLabel(date)}</h3>
+          {current && "error" in current ? (
+            <>
+              <p className="form-error" role="alert">{current.error}</p>
+              <div><button className="btn btn-outline" type="button" onClick={() => setAttempt(attempt + 1)}>Try again</button></div>
+            </>
+          ) : !schedule ? (
+            <p className="muted" role="status">Loading availability…</p>
+          ) : entries.length ? (
+            <ul className="booking-day-entries stack-sm">
+              {entries.map((item) => (
+                <li key={item.kind + ":" + item.id}>
+                  <strong>{item.title}</strong>
+                  <small className="muted">{calendarKinds[item.kind]}</small>
+                  {item.starts_at && (
+                    <small>
+                      {dateLabel(item.starts_at)}{item.ends_at && " to " + dateLabel(item.ends_at)} (Manila time)
+                    </small>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">No approved bookings or church activities are listed for this date.</p>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+// Show church events, approved bookings, announcements, and birthdays for the selected month.
 export function Calendar({
   data,
   refresh,
@@ -271,10 +503,7 @@ export function Calendar({
   setYear,
   focusAnnouncements,
 }: Update & {
-  data: {
-    events: (CalendarRow & { description: string | null })[];
-    reservations: (CalendarRow & { purpose: string })[];
-    announcements: (CalendarRow & { content: string })[];
+  data: CalendarSchedule & {
     announcementFeed: { rows: Announcement[]; review: boolean };
     birthdays: {
       first_name: string;
@@ -305,50 +534,8 @@ export function Calendar({
     }
   }, [focusAnnouncements]);
 
-  const months = Array.from({ length: 12 }, (_, i) =>
-    new Intl.DateTimeFormat("en", { month: "long", timeZone: "UTC" }).format(
-      new Date(Date.UTC(2026, i, 1)),
-    ),
-  );
-  const items: CalendarItem[] = [
-    ...data.events.map((row) => ({ ...row, kind: "event" as const })),
-    ...data.reservations.map((row) => ({
-      ...row,
-      kind: "reservation" as const,
-      description: row.purpose,
-    })),
-    ...data.announcements.map((row) => ({
-      ...row,
-      kind: "announcement" as const,
-      description: row.content,
-    })),
-  ].sort((a, b) =>
-    (a.starts_at || a.event_date || "").localeCompare(
-      b.starts_at || b.event_date || "",
-    ),
-  );
-  const yearNumber = Number(year);
-  const firstDay = new Date(Date.UTC(yearNumber, month - 1, 1));
-  const daysInMonth = new Date(Date.UTC(yearNumber, month, 0)).getUTCDate();
-  const leadingDays = (firstDay.getUTCDay() + 6) % 7;
-  const cells = Array.from({ length: Math.ceil((leadingDays + daysInMonth) / 7) * 7 }, (_, index) => {
-    const day = index - leadingDays + 1;
-    return day > 0 && day <= daysInMonth ? day : null;
-  });
-  const monthPrefix = `${year}-${String(month).padStart(2, "0")}`;
-  const byDay = new Map<number, CalendarItem[]>();
-  for (const item of items) {
-    const start = item.starts_at ? localDate(new Date(item.starts_at)) : item.event_date;
-    if (!start) continue;
-    const end = item.ends_at ? localDate(new Date(new Date(item.ends_at).getTime() - 1)) : start;
-    for (let day = 1; day <= daysInMonth; day += 1) {
-      const date = `${monthPrefix}-${String(day).padStart(2, "0")}`;
-      if (date < start || date > end) continue;
-      const entries = byDay.get(day) ?? [];
-      entries.push(item);
-      byDay.set(day, entries);
-    }
-  }
+  const { byDay, items } = calendarItems(data, year, month);
+  const { cells, daysInMonth, monthPrefix } = calendarMonth(year, month);
   const birthdaysByDay = new Map<number, string[]>();
   for (const birthday of data.birthdays) {
     const { birth_month, birth_day } = birthday;
@@ -359,11 +546,6 @@ export function Calendar({
   }
   const today = localDate();
   const isToday = (day: number) => today === `${monthPrefix}-${String(day).padStart(2, "0")}`;
-  const shiftMonth = (delta: number) => {
-    const next = new Date(Date.UTC(yearNumber, month - 1 + delta, 1));
-    setMonth(next.getUTCMonth() + 1);
-    setYear(String(next.getUTCFullYear()));
-  };
   return (
     <div className="stack church-calendar">
       {status.permissions.includes("events.manage") && (
@@ -381,16 +563,12 @@ export function Calendar({
       )}
       <div className="calendar-layout">
         <Card title="Church calendar">
-          <div className="calendar-toolbar">
-            <div className="date-controls">
-              <button className="icon-btn" type="button" onClick={() => shiftMonth(-1)} aria-label="Previous month">←</button>
-              <strong>{months[month - 1]} {year}</strong>
-              <button className="icon-btn" type="button" onClick={() => shiftMonth(1)} aria-label="Next month">→</button>
-            </div>
-            <button className="btn btn-outline btn-sm" type="button" onClick={() => { const now = localDate(); setMonth(Number(now.slice(5, 7))); setYear(now.slice(0, 4)); }}>Today</button>
-          </div>
+          <CalendarToolbar month={month} year={year} onChange={(nextMonth, nextYear) => {
+            setMonth(nextMonth);
+            setYear(nextYear);
+          }} />
           <div className="calendar-grid">
-            {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day) => <div className="cal-head" key={day}>{day.slice(0, 3)}</div>)}
+            {calendarWeekdays.map((day) => <div className="cal-head" key={day}>{day}</div>)}
             {cells.map((day, index) => {
               const dayItems = day ? byDay.get(day) ?? [] : [];
               const birthdayNames = day ? birthdaysByDay.get(day) ?? [] : [];
@@ -518,14 +696,17 @@ const birthdayFormat = new Intl.DateTimeFormat("en-PH", {
   timeZone: "UTC",
 });
 
+// Let members search the directory and open a profile to see church groups and prayer days.
 export function Directory({
   data,
+  refresh,
+  status,
   page,
   setPage,
   filters,
   setFilters,
   loading,
-}: {
+}: Update & {
   data: DirectoryData;
   page: number;
   setPage: (value: number) => void;
@@ -534,8 +715,13 @@ export function Directory({
   loading: boolean;
 }) {
   const [selected, setSelected] = useState<DirectoryMember | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [notice, setNotice] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const dialogTitle = useId();
+  const canEdit = status.permissions.includes("members.manage");
+  if (editing && !canEdit) setEditing(false);
+  const isEditing = canEdit && editing && selected !== null;
 
   useEffect(() => {
     if (selected && !dialog.current?.open) dialog.current?.showModal();
@@ -612,7 +798,10 @@ export function Directory({
                   type="button"
                   aria-label={`View ${person(row)}`}
                   aria-haspopup="dialog"
-                  onClick={() => setSelected(row)}
+                  onClick={() => {
+                    setNotice("");
+                    setSelected(row);
+                  }}
                 >
                   <span className="avatar member-avatar" aria-hidden="true">{row.first_name[0]}{row.last_name[0]}</span>
                   <span className="member-card-body">
@@ -641,28 +830,57 @@ export function Directory({
           Next
         </button>
       </div>
+      {notice && <p className="form-message" role="status">{notice}</p>}
       <dialog
         ref={dialog}
-        className="modal portal-details"
+        className={isEditing ? "modal portal-details member-details-editing" : "modal portal-details"}
         aria-labelledby={dialogTitle}
-        onClose={() => setSelected(null)}
+        onClose={(event) => {
+          if (event.target !== event.currentTarget) return;
+          setSelected(null);
+          setEditing(false);
+        }}
         onClick={(event) => {
           if (event.target === event.currentTarget) event.currentTarget.close();
         }}
       >
         <div className="modal-header">
-          <h2 className="modal-title" id={dialogTitle}>{selected ? person(selected) : "Member profile"}</h2>
-          <button className="modal-close" type="button" aria-label="Close profile" onClick={() => dialog.current?.close()}>×</button>
+          <h2 className="modal-title" id={dialogTitle}>
+            {selected ? (isEditing ? "Edit " : "") + person(selected) : "Member profile"}
+          </h2>
+          <div className="member-profile-actions">
+            {canEdit && selected && (
+              <button className="btn btn-outline" type="button" onClick={() => setEditing(!editing)}>
+                {isEditing ? "Cancel" : "Edit member"}
+              </button>
+            )}
+            <button className="modal-close" type="button" aria-label="Close profile" onClick={() => dialog.current?.close()}>×</button>
+          </div>
         </div>
-        <div className="modal-body">
-          <dl className="member-profile">
-            {profile.map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value || "—"}</dd>
-              </div>
-            ))}
-          </dl>
+        <div className="modal-body stack">
+          {isEditing ? (
+            <DirectoryMemberEditor
+              key={selected.id}
+              id={selected.id}
+              onSaved={(stillEditing) => {
+                refresh();
+                setNotice("Member changes saved.");
+                if (stillEditing) dialog.current?.close();
+              }}
+            />
+          ) : (
+            <dl className="member-profile">
+              {profile.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value || "—"}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {!isEditing && selected && (
+            <MemberFinanceActions key={selected.id} member={selected} status={status} refresh={refresh} />
+          )}
         </div>
       </dialog>
     </Card>
@@ -680,6 +898,7 @@ export type NotificationInbox = {
   }[];
 };
 
+// Show messages for the signed-in member and let them mark messages as read.
 export function Notifications({
   data,
   refresh,
@@ -719,14 +938,104 @@ export function Notifications({
   );
 }
 
-type MemberRecord = Person & {
-  member_number: string;
+type MemberOption = Person & { member_number: string };
+type MemberRecord = MemberOption & {
   birth_date: string | null;
   email: string | null;
   contact: string | null;
   membership_type: string;
   status: string;
 };
+
+function MemberFields({ member }: { member?: MemberRecord }) {
+  return (
+    <>
+      {member && <RecordId id={member.id} />}
+      <div className="form-grid">
+        <Field label="Member number" name="member_number" defaultValue={member?.member_number} required />
+        <Field label="First name" name="first_name" defaultValue={member?.first_name} required />
+        <Field label="Last name" name="last_name" defaultValue={member?.last_name} required />
+        <Field label="Birth date" name="birth_date" type="date" defaultValue={member?.birth_date ?? ""} />
+        <Field label="Contact" name="contact" type="tel" defaultValue={member?.contact ?? ""} />
+        <Field label="Email" name="email" type="email" defaultValue={member?.email ?? ""} />
+        <Select
+          label="Membership type"
+          name="membership_type"
+          defaultValue={member?.membership_type}
+          options={[
+            ["regular_attendee", "Regular attendee"],
+            ["in_covenant", "In covenant"],
+          ]}
+        />
+        <Select
+          label="Status"
+          name="status"
+          defaultValue={member?.status}
+          options={[
+            ["active", "Active"],
+            ["inactive", "Inactive"],
+            ["transferred", "Transferred"],
+            ["deceased", "Deceased"],
+          ]}
+        />
+      </div>
+    </>
+  );
+}
+
+function DirectoryMemberEditor({
+  id,
+  onSaved,
+}: {
+  id: string;
+  onSaved: (stillEditing: boolean) => void;
+}) {
+  const [member, setMember] = useState<MemberRecord>();
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const editor = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    api<MemberRecord>("member-record?" + new URLSearchParams({ id }), undefined, controller.signal)
+      .then(setMember)
+      .catch((reason) => {
+        if (!controller.signal.aborted) {
+          setError(reason instanceof Error ? reason.message : "The member record could not be loaded.");
+        }
+      });
+    return () => controller.abort();
+  }, [id, attempt]);
+
+  if (error) {
+    return (
+      <div className="stack">
+        <p role="alert" className="form-error">{error}</p>
+        <div>
+          <button className="btn btn-outline" type="button" onClick={() => {
+            setError("");
+            setAttempt(attempt + 1);
+          }}>Try again</button>
+        </div>
+      </div>
+    );
+  }
+  if (!member) return <p role="status" className="muted">Loading member record…</p>;
+
+  return (
+    <div ref={editor}>
+      <Action
+        path="save-member"
+        label="Save changes"
+        reset={false}
+        onDone={() => onSaved(Boolean(editor.current?.isConnected))}
+      >
+        <MemberFields member={member} />
+      </Action>
+    </div>
+  );
+}
+
 type Group = { id: string; name: string };
 const groupTables = {
   family: "families",
@@ -734,13 +1043,14 @@ const groupTables = {
   ministry: "ministries",
 } as const;
 
+// Give authorized staff tools to manage member records, group assignments, and account approval.
 export function Members({
   data,
   refresh,
   status,
 }: Update & {
   data: {
-    people: MemberRecord[];
+    people: (MemberRecord | MemberOption)[];
     families: Group[];
     departments: Group[];
     ministries: Group[];
@@ -750,87 +1060,35 @@ export function Members({
   const [editing, setEditing] = useState("");
   const [kind, setKind] = useState("family");
   const memberOptions: [string, string][] = data.people.map((row) => [row.id, memberLabel(row)]);
-  const selected = data.people.find((row) => row.id === editing);
+  const record = data.people.find((row) => row.id === editing);
+  const selected = record && "status" in record ? record : undefined;
   const groups =
     kind in groupTables
       ? data[groupTables[kind as keyof typeof groupTables]]
       : [];
   return (
     <div className="stack">
-      <Card title="Church members">
-        <MemberPicker
-          label="Member record"
-          name="member_record"
-          required={false}
-          emptyLabel="Add a member"
-          options={memberOptions}
-          onChange={setEditing}
-        />
-        <Action
-          key={editing}
-          path="save-member"
-          label={selected ? "Save member changes" : "Create member"}
-          reset={!selected}
-          onDone={refresh}
-        >
-          {selected && <RecordId id={selected.id} />}
-          <div className="form-grid">
-            <Field
-              label="Member number"
-              name="member_number"
-              defaultValue={selected?.member_number}
-              required
-            />
-            <Field
-              label="First name"
-              name="first_name"
-              defaultValue={selected?.first_name}
-              required
-            />
-            <Field
-              label="Last name"
-              name="last_name"
-              defaultValue={selected?.last_name}
-              required
-            />
-            <Field
-              label="Birth date"
-              name="birth_date"
-              type="date"
-              defaultValue={selected?.birth_date || ""}
-            />
-            <Field
-              label="Contact"
-              name="contact"
-              type="tel"
-              defaultValue={selected?.contact || ""}
-            />
-            <Field
-              label="Email"
-              name="email"
-              type="email"
-              defaultValue={selected?.email || ""}
-            />
-            <Select
-              label="Membership type"
-              name="membership_type"
-              defaultValue={selected?.membership_type}
-              options={[
-                ["regular_attendee", "Regular attendee"],
-                ["in_covenant", "In covenant"],
-              ]}
-            />
-            <Select
-              label="Status"
-              name="status"
-              defaultValue={selected?.status}
-              options={["active", "inactive", "transferred", "deceased"].map(
-                (value) => [value, value],
-              )}
-            />
-          </div>
-        </Action>
-      </Card>
+      {status.permissions.includes("members.manage") && (
+        <Card title="Church members">
+          <MemberPicker
+            label="Member record"
+            name="member_record"
+            required={false}
+            emptyLabel="Add a member"
+            options={memberOptions}
+            onChange={setEditing}
+          />
+          <Action
+            key={editing}
+            path="save-member"
+            label={selected ? "Save member changes" : "Create member"}
+            reset={!selected}
+            onDone={refresh}
+          >
+            <MemberFields member={selected} />
+          </Action>
+        </Card>
+      )}
       {status.permissions.includes("members.invite") && (
         <Card title="Approve a registered account">
           <p className="card-desc">Confirm the registrant’s identity before linking. You can use the email on the selected member record or enter the account’s user ID.</p>

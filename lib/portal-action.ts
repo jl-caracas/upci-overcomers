@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { canPublishAnnouncements } from "./announcements";
-import { type Identity, RequestError, requirePermission, result } from "./chms";
+import { type Identity, RequestError, requirePermission, result, uuid } from "./chms";
 import { receiptBucket, siteKeys } from "./portal-data";
 
 function note(input: FormData, key: string, max = 200, required = true) {
@@ -11,11 +11,6 @@ function note(input: FormData, key: string, max = 200, required = true) {
   return trimmed;
 }
 
-export function uuid(value: string) {
-  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value))
-    throw new RequestError("Select a valid record.");
-  return value;
-}
 function selection(input: FormData, key: string, required = true) {
   const value = note(input, key, 36, required);
   return value ? uuid(value) : null;
@@ -44,6 +39,7 @@ function month(input: FormData, key: string) {
     throw new RequestError("Choose a valid month.");
   return value + "-01";
 }
+// Read the date and time from the form as Manila time, even if the browser is in another time zone.
 function churchTime(input: FormData, key: string, required = true) {
   const value = note(input, key, 16, required);
   if (!value) return null;
@@ -56,6 +52,7 @@ function churchTime(input: FormData, key: string, required = true) {
     throw new RequestError("Enter a valid Manila date and time.");
   return time.toISOString();
 }
+// Convert a peso amount to whole centavos so the database can add money exactly.
 function cents(value: FormDataEntryValue | null) {
   if (
     typeof value !== "string" ||
@@ -69,6 +66,7 @@ function cents(value: FormDataEntryValue | null) {
   return Number(pesos) * 100 + Number(centavos.padEnd(2, "0"));
 }
 
+// Check the receipt file’s size and contents before accepting the upload.
 async function receiptImage(input: FormData) {
   const file = input.get("receipt");
   if (!(file instanceof File) || file.size < 12 || file.size > 4_194_304)
@@ -95,6 +93,7 @@ function updated<T>(row: T | null) {
   return row;
 }
 
+// Handle submitted forms. Each action checks permissions and validates its inputs before changing records.
 export async function portalAction(
   user: Identity,
   action: string,
@@ -172,6 +171,7 @@ export async function portalAction(
           }),
       );
       return;
+    // Only pending requests can be decided. The database also blocks overlapping approved bookings.
     case "review-reservation":
       requirePermission(user, "reservation.approve");
       updated(
@@ -361,8 +361,12 @@ export async function portalAction(
       );
       return;
     }
-    case "record-giving": {
+    // Save the gift and all its parts in one database operation so a partial gift cannot be recorded.
+    case "record-giving":
+    case "correct-cash-giving": {
       requirePermission(user, "finance.record");
+      const correcting = action === "correct-cash-giving";
+      if (correcting) requirePermission(user, "finance.reverse");
       const types = input.getAll("type");
       const amounts = input.getAll("amount");
       const pledges = input.getAll("pledge_period");
@@ -379,17 +383,31 @@ export async function portalAction(
         pledge_period_id: pledges[i] ? uuid(String(pledges[i])) : null,
         event_fee_obligation_id: fees[i] ? uuid(String(fees[i])) : null,
       }));
-      result(
-        await db.rpc("chms_record_giving", {
-          p_id: selection(input, "request_id"),
-          p_actor: id,
-          p_member: selection(input, "member", false),
+      const fields = {
+        p_id: selection(input, "request_id"),
+        p_actor: id,
+        p_member: selection(input, "member", false),
+        p_date: date(input, "given_on"),
+        p_reference: note(input, "reference", 100, false) || null,
+        p_lines: lines,
+      };
+      if (correcting) {
+        const reason = note(input, "reason", 1000);
+        if (reason.length < 5) throw new RequestError("Enter a reason of at least 5 characters.");
+        const correction = await db.rpc("chms_correct_cash_giving", {
+          ...fields,
+          p_original: selection(input, "id"),
+          p_reason: reason,
+        });
+        if (correction.error?.code === "PGRST202")
+          throw new RequestError("Cash corrections require Supabase migration 011.", 503);
+        result(correction);
+      } else {
+        result(await db.rpc("chms_record_giving", {
+          ...fields,
           p_method: choice(input, "method", ["cash", "gcash"]),
-          p_date: date(input, "given_on"),
-          p_reference: note(input, "reference", 100, false) || null,
-          p_lines: lines,
-        }),
-      );
+        }));
+      }
       return;
     }
     case "create-pledge": {
@@ -436,6 +454,7 @@ export async function portalAction(
       );
       return;
     }
+    // Only the giver can attach a receipt to their own GCash transaction when it is waiting for one.
     case "upload-receipt": {
       requirePermission(user, "giving.receipt_upload");
       const contribution = selection(input, "id");
@@ -475,6 +494,7 @@ export async function portalAction(
       result(linked);
       return;
     }
+    // Check that Finance is deciding the same receipt that is still waiting for review.
     case "review-receipt": {
       requirePermission(user, "finance.verify");
       const status = choice(input, "status", ["verified", "rejected"]);

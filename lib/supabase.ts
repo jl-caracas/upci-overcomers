@@ -11,6 +11,7 @@ function config() {
   return { url, key };
 }
 
+// Connect to Supabase sign-in using the session saved in the current browser.
 export async function authClient() {
   const { url, key } = config();
   const jar = await cookies();
@@ -25,6 +26,7 @@ export async function authClient() {
   });
 }
 
+// Check sign-in details without saving the session in the browser yet.
 export function transientAuthClient() {
   const { url, key } = config();
   return createClient(url, key, {
@@ -32,6 +34,7 @@ export function transientAuthClient() {
   });
 }
 
+// Use the server-only key for database operations after the portal checks access.
 export function database() {
   const { url } = config();
   const secret = process.env.SUPABASE_SERVICE_ROLE_KEY;

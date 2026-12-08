@@ -12,6 +12,7 @@ const InstallContext = createContext<{ prompt: InstallPrompt | null; installed: 
 });
 
 let worker: Promise<ServiceWorkerRegistration> | undefined;
+// Register the browser helper that receives phone alerts and caches scanner files.
 export function notificationWorker() {
   worker ??= navigator.serviceWorker.register("/sw.js").then(() => navigator.serviceWorker.ready).catch((error) => {
     worker = undefined;
@@ -55,6 +56,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// Offer installation when the browser supports it, or show the steps for adding the portal manually.
 export function InstallAppButton() {
   const { prompt, installed, clear } = useContext(InstallContext);
   const dialog = useRef<HTMLDialogElement>(null);

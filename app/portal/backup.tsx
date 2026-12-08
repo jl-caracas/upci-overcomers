@@ -5,6 +5,7 @@ import { Card } from "./ui";
 
 type BackupKind = "database" | "files";
 
+// Give eligible administrators separate downloads for database records and uploaded files.
 export function Backups({ database, onDone }: { database: boolean; onDone: () => void }) {
   const [busy, setBusy] = useState<BackupKind>();
   const [message, setMessage] = useState("");

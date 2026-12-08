@@ -4,6 +4,8 @@ import { RequestError, result, type Identity } from "./chms";
 type Db = Identity["db"];
 type Device = { endpoint: string; p256dh: string; auth: string };
 type Delivery = "accepted" | "expired" | "failed";
+type PushContent = { title: string; body: string; tag: string };
+type ClaimedNotification = { id: string; title: string; message: string; devices: Device[] };
 
 function pushEndpoint(input: unknown) {
   if (typeof input !== "string" || input.length > 2048) throw new RequestError("Invalid push endpoint.");
@@ -40,6 +42,7 @@ export async function deviceNotificationKey(db: Db) {
   return (await pushKeys(db, true))?.public_key;
 }
 
+// Register this device to receive notifications for the signed-in member.
 export async function addPushDevice(user: Identity, data: FormData): Promise<Device> {
   const endpoint = pushEndpoint(data.get("endpoint"));
   const p256dh = String(data.get("p256dh") ?? "").replace(/=$/, "");
@@ -64,22 +67,31 @@ export async function removePushDevice(user: Identity, input: FormData) {
   result(await user.db.from("web_push_devices").delete().eq("endpoint", endpoint).eq("account_id", user.id));
 }
 
-async function send(db: Db, keys: NonNullable<Awaited<ReturnType<typeof pushKeys>>>, device: Device, test: boolean): Promise<Delivery> {
+function pushPreview(value: string, limit: number) {
+  const characters = Array.from(value.trim().replace(/\s+/g, " "));
+  return characters.length > limit ? characters.slice(0, limit - 1).join("").trimEnd() + "…" : characters.join("");
+}
+
+async function send(
+  db: Db,
+  keys: NonNullable<Awaited<ReturnType<typeof pushKeys>>>,
+  device: Device,
+  content: PushContent,
+  ttl = 86_400,
+): Promise<Delivery> {
   try {
     const payload = JSON.stringify({
       web_push: 8030,
       notification: {
-        title: "Overcomers Church",
-        body: test ? "Phone push notifications are working." : "You have a new update in the member portal.",
+        ...content,
         navigate: "https://upci-overcomers.vercel.app/portal?inbox=1",
-        tag: test ? "overcomers-push-test" : "overcomers-portal-update",
       },
     });
     await sendNotification({
       endpoint: pushEndpoint(device.endpoint),
       keys: { p256dh: device.p256dh, auth: device.auth },
     }, payload, {
-      TTL: test ? 300 : 86_400,
+      TTL: ttl,
       timeout: 5000,
       vapidDetails: {
         subject: "https://upci-overcomers.vercel.app/",
@@ -101,14 +113,33 @@ async function send(db: Db, keys: NonNullable<Awaited<ReturnType<typeof pushKeys
 
 export async function sendDeviceTest(db: Db, device: Device): Promise<Delivery> {
   const keys = await pushKeys(db);
-  return keys ? send(db, keys, device, true) : "failed";
+  if (!keys) return "failed";
+  return send(db, keys, device, {
+    title: "Overcomers Church",
+    body: "Phone push notifications are working.",
+    tag: "overcomers-push-test",
+  }, 300);
 }
 
+// Collect queued messages and send them to registered devices in small batches.
 export async function deliverPendingPushes(db: Db) {
   const keys = await pushKeys(db);
   if (!keys) return;
-  const devices: Device[] = result(await db.rpc("chms_claim_web_push")) ?? [];
-  for (let offset = 0; offset < devices.length; offset += 15) {
-    await Promise.all(devices.slice(offset, offset + 15).map((device) => send(db, keys, device, false)));
-  }
+
+  let notifications: ClaimedNotification[];
+  do {
+    notifications = result(await db.rpc("chms_claim_notification_pushes")) ?? [];
+    const deliveries = notifications.flatMap(({ id, title, message, devices }) => {
+      const content = {
+        title: pushPreview(title, 100),
+        body: pushPreview(message, 360),
+        tag: "overcomers-" + id,
+      };
+      return devices.map((device) => ({ device, content }));
+    });
+    for (let offset = 0; offset < deliveries.length; offset += 15) {
+      await Promise.all(deliveries.slice(offset, offset + 15)
+        .map(({ device, content }) => send(db, keys, device, content)));
+    }
+  } while (notifications.length === 100);
 }

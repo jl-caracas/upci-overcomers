@@ -10,6 +10,7 @@ import { receiptBucket } from "./portal-data";
 const exec = promisify(execFile);
 const storageBuckets = [receiptBucket, "chms-envelope-drafts", "chms-member-photos"];
 
+// Export the database structure and records into a file that can be restored later.
 export async function dumpDatabase(file: string, signal: AbortSignal) {
   const url = process.env.CHMS_BACKUP_DATABASE_URL;
   if (!url) throw new RequestError("Database backups are not configured.", 503);
@@ -55,6 +56,7 @@ export async function dumpDatabase(file: string, signal: AbortSignal) {
   }
 }
 
+// Collect uploaded files in a separate archive so their original storage paths are preserved.
 export async function archiveStorage(user: Identity, file: string, signal: AbortSignal) {
   const archive = pack();
   const output = pipeline(archive, createGzip(), createWriteStream(file, { mode: 0o600 }), { signal });

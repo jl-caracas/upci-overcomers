@@ -6,14 +6,16 @@ import {
   requirePermission,
   result,
   unlock,
+  uuid,
 } from "@/lib/chms";
-import { portalAction, uuid } from "@/lib/portal-action";
+import { portalAction } from "@/lib/portal-action";
 import { portalData, receiptBucket, siteKeys } from "@/lib/portal-data";
 import { defenseAccounts, defenseOptions } from "@/lib/defense";
 import { demoAccounts, demoPassword, localDemoEnabled } from "@/lib/demo-login";
 import { authClient, database, transientAuthClient } from "@/lib/supabase";
 import { addPushDevice, deliverPendingPushes, deviceNotificationKey, findPushDevice, removePushDevice, sendDeviceTest } from "@/lib/web-push";
 
+// Tell browsers and shared services not to save copies of portal responses.
 const privateHeaders = {
   "Cache-Control": "private, no-store",
   "Referrer-Policy": "no-referrer",
@@ -23,6 +25,7 @@ type Context = { params: Promise<{ operation: string }> };
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status, headers: privateHeaders });
 }
+// Show expected errors in plain language and keep unexpected server details private.
 function failure(error: unknown) {
   if (error instanceof RequestError)
     return json({ error: error.message, code: error.code }, error.status);
@@ -47,6 +50,7 @@ function authServiceError(
   return new RequestError(fallback);
 }
 
+// GET requests read information. Startup settings and public website text are available before sign-in.
 export async function GET(request: NextRequest, context: Context) {
   const { operation } = await context.params;
   try {
@@ -65,6 +69,7 @@ export async function GET(request: NextRequest, context: Context) {
       );
     }
     const user = await identity(undefined, request.nextUrl);
+    // The sign-in screen needs to know whether to ask for a PIN before it can show private sections.
     if (operation === "status") {
       return json({
         name: user.member.first_name + " " + user.member.last_name,
@@ -82,6 +87,7 @@ export async function GET(request: NextRequest, context: Context) {
       requirePermission(user, "notifications.read_self");
       return json({ publicKey: await deviceNotificationKey(user.db) });
     }
+    // Check that the person owns the receipt or can review it, then issue a link that lasts one minute.
     if (operation === "receipt") {
       const contribution = uuid(request.nextUrl.searchParams.get("id") || "");
       const canReview = user.permissions.includes("finance.verify");
@@ -125,10 +131,12 @@ export async function GET(request: NextRequest, context: Context) {
   }
 }
 
+// POST requests handle sign-in, form submissions, and other actions requested by the portal.
 export async function POST(request: NextRequest, context: Context) {
   const { operation } = await context.params;
   try {
     const demoMode = localDemoEnabled(request.nextUrl);
+    // Accept form requests from this site so other websites cannot submit actions using the visitor’s session.
     const origin = request.headers.get("origin");
     const host = request.headers.get("host");
     if (origin !== request.nextUrl.origin && (!host || origin !== request.nextUrl.protocol + "//" + host))
@@ -136,6 +144,7 @@ export async function POST(request: NextRequest, context: Context) {
         "Open the portal directly to submit this request.",
         403,
       );
+    // Quick demo sign-in is available only on a configured local development server.
     if (operation === "demo-login") {
       if (!demoMode) throw new RequestError("Section not found.", 404);
       const jar = await cookies();
@@ -171,6 +180,7 @@ export async function POST(request: NextRequest, context: Context) {
       if (operation === "unlock") return json({ ok: true });
     }
     const input = await request.formData();
+    // This demo signs in to Supabase and confirms the account and role match the server configuration.
     if (operation === "defense-login") {
       const account = defenseAccounts(request.nextUrl).find(
         (entry) => entry.role === input.get("role"),
@@ -214,6 +224,7 @@ export async function POST(request: NextRequest, context: Context) {
         throw new RequestError("Enter a valid password.");
       if (operation === "register" && password.length < 8)
         throw new RequestError("Choose a password with at least 8 characters.");
+      // Check the account before keeping a signed-in session in the browser.
       const auth = transientAuthClient();
       if (operation === "register") {
         const { data, error } = await auth.auth.signUp({ email, password });
@@ -327,8 +338,9 @@ export async function POST(request: NextRequest, context: Context) {
       const delivery = device ? await sendDeviceTest(user.db, device) : "expired";
       return json({ delivery });
     }
+    // Hand off the form to its own rules and send phone alerts in the background when needed.
     await portalAction(user, operation, input);
-    if (["record-giving", "upload-receipt", "review-receipt"].includes(operation))
+    if (["record-giving", "upload-receipt", "review-receipt", "submit-announcement", "review-announcement"].includes(operation))
       after(() => deliverPendingPushes(user.db));
     return json({ ok: true });
   } catch (error) {

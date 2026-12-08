@@ -3,6 +3,7 @@ export const slipCategories = [
   { key: "offering", label: "Offering", codes: ["offering"] },
   { key: "pledges", label: "Pledges", codes: ["pledge"] },
   { key: "building", label: "Building", codes: ["building", "building_fund"] },
+  { key: "others", label: "Others", codes: [] },
 ] as const;
 
 export type SlipCategory = (typeof slipCategories)[number]["key"];
@@ -16,14 +17,14 @@ export type GivingSlip = {
   amounts: Record<SlipCategory, string>;
 };
 
-export type SlipScan = { draft: GivingSlip; review: SlipField[] };
+export type SlipScan = { draft: GivingSlip; review: SlipField[]; extraField: "building" | "others" };
 
 export const emptySlip: GivingSlip = {
   name: "",
   date: "",
   method: "",
   total: "",
-  amounts: { tithes: "", offering: "", pledges: "", building: "" },
+  amounts: { tithes: "", offering: "", pledges: "", building: "", others: "" },
 };
 
 export function slipCents(value: string) {
@@ -42,11 +43,19 @@ export function slipDate(value: string) {
   const text = value.trim();
   const iso = text.match(/^(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})$/);
   const numeric = text.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|20\d{2})$/);
+  const named = text.match(/^([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(20\d{2})$/i);
   let year: number;
   let month: number;
   let day: number;
   if (iso) {
     [, year, month, day] = iso.map(Number);
+  } else if (named) {
+    const months = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+    const name = named[1].toLowerCase();
+    month = months.findIndex((value) => value === name || value.slice(0, 3) === name) + 1;
+    if (!month) return "";
+    day = Number(named[2]);
+    year = Number(named[3]);
   } else if (numeric) {
     const [, first, second, shortYear] = numeric.map(Number);
     if (first !== second && first <= 12 && second <= 12) return "";

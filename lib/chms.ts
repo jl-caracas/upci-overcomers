@@ -15,6 +15,13 @@ export class RequestError extends Error {
   }
 }
 
+export function uuid(value: string) {
+  if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value))
+    throw new RequestError("Select a valid record.");
+  return value;
+}
+
+// Return the database result or translate a known failure into a message for the portal.
 export function result<T>({
   data,
   error,
@@ -88,22 +95,16 @@ async function demoIdentity() {
       .from("account_role_assignments")
       .select("role_code")
       .eq("account_id", account.id)
-      .is("ended_at", null),
+      .is("ended_at", null)
+      .lte("granted_at", new Date().toISOString()),
     db
       .from("member_positions")
       .select("church_positions!inner(name)")
       .eq("member_id", member.id),
   ]);
 
-  const roles = (rolesResult.data ?? []).map((r) => r.role_code as string);
-  const permissions = roles.length
-    ? (
-        await db
-          .from("role_permissions")
-          .select("permission_code")
-          .in("role_code", roles)
-      ).data?.map((r) => r.permission_code as string) ?? []
-    : [];
+  const roles = (result(rolesResult) ?? []).map((r) => r.role_code as string).sort();
+  const permissions = await readPermissions(db, roles);
 
   const pastor = (positionsResult.data ?? []).some((r) => {
     const positions = r.church_positions as unknown as
@@ -129,6 +130,19 @@ async function demoIdentity() {
   };
 }
 
+async function readPermissions(db: ReturnType<typeof database>, roles: string[]) {
+  if (!roles.length) return [];
+  const grants = result(await db
+    .from("role_permissions")
+    .select("role_code,permission_code")
+    .in("role_code", roles)) ?? [];
+  // Editing member records requires a Membership Administrator assignment, including on a Super Admin account.
+  return [...new Set(grants
+    .filter(({ role_code, permission_code }) => permission_code !== "members.manage" || role_code === "membership_admin")
+    .map(({ permission_code }) => permission_code as string))].sort();
+}
+
+// Confirm who is signed in, check membership, and load the account’s roles and PIN unlock status.
 export async function identity(
   existingAuth?: Awaited<ReturnType<typeof authClient>>,
   requestUrl?: URL,
@@ -187,17 +201,8 @@ export async function identity(
   const member = result(memberResult);
   if (!member || member.status !== "active")
     throw new RequestError("This membership is not active.", 403);
-  const roles = (result(rolesResult) ?? []).map((r) => r.role_code as string);
-  const permissions = roles.length
-    ? (
-        result(
-          await db
-            .from("role_permissions")
-            .select("permission_code")
-            .in("role_code", roles),
-        ) ?? []
-      ).map((r) => r.permission_code as string)
-    : [];
+  const roles = (result(rolesResult) ?? []).map((r) => r.role_code as string).sort();
+  const permissions = await readPermissions(db, roles);
   const pastor = (result(positionsResult) ?? []).some((r) => {
     const positions = r.church_positions as unknown as
       | { name: string }
@@ -267,6 +272,7 @@ export function canCreateBackup(user: Identity) {
     user.roles.includes("super_admin") && user.permissions.includes("security.roles"));
 }
 
+// Stop the request if the account lacks permission for this action, even if it reaches the server directly.
 export function requirePermission(
   user: Identity,
   permission: string,
@@ -275,10 +281,12 @@ export function requirePermission(
     throw new RequestError(
       "Your account does not have access to this feature.",
       403,
+      "permission_denied",
     );
 }
 
 const derive = promisify(scrypt);
+// Turn the PIN into a verifier so the original digits do not need to be stored.
 async function pinHash(pin: string, salt: string) {
   const pepper = process.env.CHMS_PIN_PEPPER;
   if (!pepper || pepper.length < 32)
@@ -289,6 +297,7 @@ async function pinHash(pin: string, salt: string) {
   return (await derive(pin + pepper, salt, 64)) as Buffer;
 }
 
+// Set or check the PIN, limit failed attempts, and unlock this browser session.
 export async function unlock(user: Identity, pin: string) {
   if (!/^\d{6}$/.test(pin)) throw new RequestError("Enter a six-digit PIN.");
   const { db, id, credential } = user;
