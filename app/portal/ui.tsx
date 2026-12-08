@@ -428,13 +428,17 @@ export function Action({
   onDone,
   reset = true,
   style = "dark",
+  successMessage = "Saved.",
+  clearFeedbackOnInput = false,
 }: {
   path: string;
   label: string;
   children?: ReactNode;
-  onDone: (form: HTMLFormElement) => void;
+  onDone: (form: HTMLFormElement) => void | Promise<void>;
   reset?: boolean;
   style?: "dark" | "outline" | "purple";
+  successMessage?: string;
+  clearFeedbackOnInput?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -447,9 +451,9 @@ export function Action({
     try {
       await api(path, new FormData(form));
       if (reset) form.reset();
+      await onDone(form);
       setFailed(false);
-      setMessage("Saved.");
-      onDone(form);
+      setMessage(successMessage);
     } catch (error) {
       setFailed(true);
       setMessage(
@@ -460,7 +464,7 @@ export function Action({
     }
   }
   return (
-    <form className="stack" onSubmit={submit}>
+    <form className="stack" onSubmit={submit} onInput={clearFeedbackOnInput ? () => setMessage("") : undefined}>
       {children}
       <div>
         <button className={"btn btn-" + style} disabled={busy}>

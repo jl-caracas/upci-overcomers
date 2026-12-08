@@ -8,6 +8,58 @@ test.beforeEach(async ({ page }) => {
   await page.route("https://www.facebook.com/**", (route) => route.abort());
 });
 
+test("PIN feedback clears on retry and waits for the unlocked session", async ({ page }) => {
+  let attempts = 0;
+  let finishUnlock!: () => void;
+  const unlockConfirmed = new Promise<void>((resolve) => { finishUnlock = resolve; });
+  await page.route("**/api/chms/**", async (route) => {
+    switch (new URL(route.request().url()).pathname.split("/").pop()) {
+      case "status":
+        if (attempts === 3) await unlockConfirmed;
+        return route.fulfill({ json: {
+          name: "Member", roles: ["member"], permissions: [], needsPin: attempts === 0, unlocked: attempts === 3,
+        } });
+      case "login-options":
+        return route.fulfill({ json: { demoMode: false } });
+      case "unlock":
+        attempts++;
+        return attempts === 2
+          ? route.fulfill({ status: 400, json: { error: "The PIN did not match." } })
+          : route.fulfill({ json: { ok: true } });
+      default:
+        return route.fulfill({ status: 404, json: {} });
+    }
+  });
+
+  await page.goto("/portal");
+  const pin = page.getByLabel("Six-digit PIN");
+  const saved = page.getByText("Saved.", { exact: true });
+  const feedback = page.getByRole("main").getByRole("alert");
+  await pin.fill("123456");
+  await page.getByRole("button", { name: "Set PIN and unlock" }).click();
+  await expect(page.getByRole("heading", { name: "Unlock your portal" })).toBeVisible();
+  await expect(feedback).toHaveText("The portal is still locked. Enter your PIN again.");
+  await expect(saved).toHaveCount(0);
+
+  await pin.fill("654321");
+  await expect(feedback).toHaveCount(0);
+  await page.getByRole("button", { name: "Unlock portal" }).click();
+  await expect(feedback).toHaveText("The PIN did not match.");
+  await pin.fill("123456");
+  await expect(feedback).toHaveCount(0);
+  const statusRequest = page.waitForRequest("**/api/chms/status");
+  await page.getByRole("button", { name: "Unlock portal" }).click();
+  try {
+    await statusRequest;
+    await expect(page.getByRole("button", { name: "Please wait…" })).toBeDisabled();
+    await expect(saved).toHaveCount(0);
+  } finally {
+    finishUnlock();
+  }
+  await expect(page.getByRole("navigation", { name: "Portal navigation" })).toBeVisible();
+  await expect(saved).toHaveCount(0);
+});
+
 for (const canManageMembers of [true, false]) {
   test(`directory popup ${canManageMembers ? "edits and saves a member" : "keeps member records private"}`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 640 });

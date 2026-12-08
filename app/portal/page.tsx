@@ -876,7 +876,7 @@ export default function Portal() {
     statusRequest.current?.abort();
     const controller = new AbortController();
     statusRequest.current = controller;
-    api<Status>("status", undefined, controller.signal)
+    return api<Status>("status", undefined, controller.signal)
       .then((value) => {
         if (controller.signal.aborted) return;
         if (background && JSON.stringify(value) === JSON.stringify(lastStatus.current)) return;
@@ -888,6 +888,7 @@ export default function Portal() {
         setStatus(value);
         setFailure("");
         setPendingMembership(false);
+        return value;
       })
       .catch((error) => {
         if (controller.signal.aborted) return;
@@ -910,7 +911,7 @@ export default function Portal() {
         if (statusRequest.current === controller) statusRequest.current = null;
       });
   }, [refreshSections, resetInbox]);
-  const recheck = useCallback(() => checkStatus(false), [checkStatus]);
+  const recheck = useCallback(() => { void checkStatus(false); }, [checkStatus]);
   useEffect(() => {
     recheck();
     const controller = new AbortController();
@@ -1119,7 +1120,13 @@ export default function Portal() {
         <Action
           path="unlock"
           label={status.needsPin ? "Set PIN and unlock" : "Unlock portal"}
-          onDone={recheck}
+          successMessage=""
+          clearFeedbackOnInput
+          onDone={async () => {
+            const next = await checkStatus(false);
+            if (next && !next.unlocked)
+              throw new Error("The portal is still locked. Enter your PIN again.");
+          }}
         >
           <Field
             label="Six-digit PIN"
