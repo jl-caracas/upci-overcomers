@@ -3,6 +3,7 @@
 import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { canPublishAnnouncements } from "@/lib/announcements";
 import { MemberFinanceActions } from "./finance";
+import { NavigationIcon } from "./navigation-icon";
 import { usePortalLocale, usePortalText } from "./preferences";
 import {
   Action,
@@ -41,39 +42,6 @@ type Booking = {
   decision_note: string | null;
 };
 
-function CollapsibleForm({
-  openLabel,
-  closeLabel,
-  children,
-}: {
-  openLabel: string;
-  closeLabel: string;
-  children: ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
-
-  return (
-    <>
-      <div>
-        <button
-          type="button"
-          className="btn btn-dark"
-          aria-expanded={open}
-          aria-controls={panelId}
-          onClick={() => setOpen((value) => !value)}
-        >
-          <span aria-hidden="true">{open ? "−" : "+"}</span>
-          {open ? closeLabel : openLabel}
-        </button>
-      </div>
-      <div id={panelId} hidden={!open}>
-        {children}
-      </div>
-    </>
-  );
-}
-
 function AnnouncementFields({ row }: { row?: { title: string; event_date?: string | null; content?: string | null } }) {
   return (
     <>
@@ -109,10 +77,14 @@ function CalendarRecordMaintenance({ kind, id, onDone, children }: {
   return (
     <div className="stack-sm">
       <div className="portal-tabs">
-        <button type="button" className="btn btn-outline btn-sm" aria-expanded={mode === "edit"}
-          aria-controls={panelId} onClick={() => setMode(mode === "edit" ? null : "edit")}>{t(labels.edit)}</button>
-        <button type="button" className="btn btn-outline btn-sm" aria-expanded={mode === "delete"}
-          aria-controls={panelId} onClick={() => setMode(mode === "delete" ? null : "delete")}>{t(labels.remove)}</button>
+        <button type="button" className="icon-btn" aria-label={t(labels.edit)} title={t(labels.edit)}
+          aria-expanded={mode === "edit"} aria-controls={panelId} onClick={() => setMode(mode === "edit" ? null : "edit")}>
+          <NavigationIcon name="edit" />
+        </button>
+        <button type="button" className="icon-btn" aria-label={t(labels.remove)} title={t(labels.remove)}
+          aria-expanded={mode === "delete"} aria-controls={panelId} onClick={() => setMode(mode === "delete" ? null : "delete")}>
+          <NavigationIcon name="trash" />
+        </button>
       </div>
       <div id={panelId} hidden={!mode} className="stack-sm">
         {mode === "edit" && (
@@ -142,7 +114,12 @@ function Announcements({
   status,
 }: Update & { data: { rows: Announcement[]; review: boolean } }) {
   const t = usePortalText();
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const addFormId = useId();
   const publish = canPublishAnnouncements(status);
+  const canAdd = status.permissions.includes("announcement.submit");
+  const canEdit = publish && data.review && data.rows.length > 0;
   return (
     <div className="stack">
       <Card
@@ -152,8 +129,25 @@ function Announcements({
             : "Church announcements"
         }
       >
-        {status.permissions.includes("announcement.submit") && (
-          <CollapsibleForm openLabel="Add announcement" closeLabel="Hide announcement form">
+        {(canAdd || canEdit) && (
+          <div className="portal-tabs">
+            {canAdd && (
+              <button type="button" className="btn btn-dark" aria-expanded={showAddForm}
+                aria-controls={addFormId} onClick={() => setShowAddForm((value) => !value)}>
+                <span aria-hidden="true">{showAddForm ? "−" : "+"}</span>
+                {t(showAddForm ? "Hide announcement form" : "Add announcement")}
+              </button>
+            )}
+            {canEdit && (
+              <button type="button" className="icon-btn" aria-label={t("Edit announcements")} title={t("Edit announcements")}
+                aria-pressed={editMode} onClick={() => setEditMode((value) => !value)}>
+                <NavigationIcon name="edit" />
+              </button>
+            )}
+          </div>
+        )}
+        {canAdd && (
+          <div id={addFormId} hidden={!showAddForm}>
             <Action
               path="submit-announcement"
               label={publish ? "Publish announcement" : "Submit for review"}
@@ -161,7 +155,7 @@ function Announcements({
             >
               <AnnouncementFields />
             </Action>
-          </CollapsibleForm>
+          </div>
         )}
         {data.rows.length ? (
           <ScrollRegion label="Announcement records" className="stack">
@@ -175,7 +169,7 @@ function Announcements({
                 {row.event_date && (
                   <small className="muted">{dateLabel(row.event_date)}</small>
                 )}
-                {publish && data.review && (
+                {canEdit && editMode && (
                   <CalendarRecordMaintenance kind="announcement" id={row.id} onDone={refresh}>
                     <AnnouncementFields row={row} />
                   </CalendarRecordMaintenance>

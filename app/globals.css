@@ -296,7 +296,7 @@ a:focus-visible {
 @media (hover: hover) and (pointer: fine) {
   .icon-btn:hover { box-shadow: var(--liquid-bevel), 0 3px 8px #25253124; }
 }
-.icon-btn[aria-expanded="true"] {
+.icon-btn:is([aria-expanded="true"], [aria-pressed="true"]) {
   background: var(--glass-selected) padding-box, var(--liquid-active-rim) border-box;
   color: #563c83;
 }
@@ -3151,9 +3151,13 @@ html:has(.portal-dock) {
   border-radius: inherit;
 }
 .dock-divider {
-  flex: none;
-  margin: .5rem .25rem;
-  border-inline-start: 1px solid color-mix(in srgb, var(--muted) 45%, transparent);
+  flex: 0 0 2px;
+  align-self: center;
+  block-size: 2.5rem;
+  margin-inline: .375rem;
+  border-radius: 1px;
+  background: var(--muted);
+  opacity: .65;
 }
 .dock-item {
   position: relative;

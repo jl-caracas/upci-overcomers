@@ -369,9 +369,13 @@ for (const superAdmin of [false, true]) {
     });
 
     await page.goto("/portal");
+    const dock = page.getByRole("navigation", { name: "Portal navigation" });
+    const divider = dock.locator(".dock-divider");
+    const finance = dock.getByRole("button", { name: "Finance", exact: true });
     if (superAdmin) {
-      await expect(page.getByRole("navigation", { name: "Portal navigation" })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Finance", exact: true })).toHaveCount(0);
+      await expect(dock).toBeVisible();
+      await expect(finance).toHaveCount(0);
+      await expect(divider).toHaveCount(0);
       financeGranted = true;
       await page.evaluate(() => {
         const channel = new BroadcastChannel("chms-portal-permissions-changed");
@@ -379,7 +383,11 @@ for (const superAdmin of [false, true]) {
         channel.close();
       });
     }
-    await page.getByRole("button", { name: "Finance", exact: true }).click();
+    await expect(divider).toBeVisible();
+    await expect(divider).toHaveCSS("width", "2px");
+    await expect(divider).toHaveCSS("background-color", "rgb(99, 99, 99)");
+    await expect(dock.locator(".dock-divider + button")).toHaveText("Finance");
+    await finance.click();
     await page.getByRole("button", { name: "Add contribution", exact: true }).click();
     const contribution = page.getByRole("dialog", { name: "Add contribution" });
     await contribution.getByRole("combobox", { name: "Category", exact: true }).selectOption("offering");
@@ -424,7 +432,6 @@ for (const superAdmin of [false, true]) {
     expect(submitted.get("create-pledge")?.get("title")).toBe("Youth outreach");
     expect(submitted.get("create-pledge")?.get("member")).toBe(member.id);
 
-    const dock = page.getByRole("navigation", { name: "Portal navigation" });
     await dock.getByRole("button", { name: "Directory", exact: true }).press("Enter");
     await page.getByRole("button", { name: "View Jamie Cruz" }).click();
     const profile = page.getByRole("dialog", { name: "Jamie Cruz", exact: true });
@@ -542,7 +549,7 @@ test("calendar maintenance edits and confirms deletion of an event and an announ
     switch (operation) {
       case "status":
         return route.fulfill({ json: { name: "Member", roles: canManage ? ["member", "media_admin"] : ["member"],
-          permissions: canManage ? ["member.directory", "events.manage", "announcement.review"] : ["member.directory"],
+          permissions: canManage ? ["member.directory", "events.manage", "announcement.review", "announcement.submit"] : ["member.directory"],
           unlocked: true, needsPin: false } });
       case "login-options":
         return route.fulfill({ json: { demoMode: false } });
@@ -624,9 +631,25 @@ test("calendar maintenance edits and confirms deletion of an event and an announ
   await expect(page.getByRole("button", { name: "Church event: Evening Worship" })).toHaveCount(0);
 
   const feed = page.getByRole("region", { name: "Announcements", exact: true });
-  await feed.getByRole("button", { name: "Edit announcement" }).click();
-  await feed.getByLabel("Title").fill("Fellowship Reminder");
-  await feed.getByRole("button", { name: "Save changes" }).click();
+  const toggle = feed.getByRole("button", { name: "Edit announcements", exact: true });
+  const editAnnouncement = feed.getByRole("button", { name: "Edit announcement", exact: true });
+  const deleteAnnouncement = feed.getByRole("button", { name: "Delete announcement" });
+  await expect(feed.getByRole("button", { name: "Add announcement" })).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await expect(editAnnouncement).toHaveCount(0);
+  await expect(deleteAnnouncement).toHaveCount(0);
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  await expect(editAnnouncement).toHaveText("");
+  await expect(deleteAnnouncement).toHaveText("");
+  await toggle.click();
+  await expect(editAnnouncement).toHaveCount(0);
+  await expect(deleteAnnouncement).toHaveCount(0);
+  await toggle.click();
+  await editAnnouncement.click();
+  const announcementRecord = feed.getByRole("article").filter({ hasText: "Fellowship Update" });
+  await announcementRecord.getByLabel("Title").fill("Fellowship Reminder");
+  await announcementRecord.getByRole("button", { name: "Save changes" }).click();
   await page.getByRole("button", { name: "Announcement: Fellowship Reminder" }).click();
   dialog = page.getByRole("dialog", { name: "Fellowship Reminder" });
   await dialog.getByRole("button", { name: "Delete announcement" }).click();
@@ -667,11 +690,10 @@ test("landing fits phone, tablet, and desktop viewports", async ({ page }) => {
   await expect(hero.getByText("An Apostolic Church", { exact: true })).toBeInViewport();
   await expect(page.getByRole("banner").getByRole("link", { name: "Member Portal" })).toHaveAttribute("href", "/portal");
 
-  await page.setViewportSize({ width: 390, height: 900 });
-  await hero.getByRole("link", { name: "Plan a Visit" }).click();
-  await expect(page).toHaveURL(/#sunday-worship$/);
+  const planVisit = hero.getByRole("link", { name: "Plan a Visit" });
+  await expect(planVisit).toHaveAttribute("href", "https://www.facebook.com/theovercomerchurch");
+  await expect(planVisit).toHaveAttribute("target", "_blank");
   const worship = hero.getByRole("region", { name: "Sunday Worship" });
-  await expect(worship).toBeInViewport();
   await expect(worship.getByText("9:00 AM")).toBeVisible();
   const map = await worship.getByRole("link", { name: "Get Directions" }).getAttribute("href");
   expect(new URL(map!).searchParams.get("destination")).toBe(location);
@@ -699,24 +721,28 @@ test("mobile keyboard opens the menu, tabs through links, and restores focus", a
   await expect(toggle).toBeFocused();
 });
 
-test("Quick Give links to Facebook and the reel waits for playback", async ({ page }, testInfo) => {
+test("Quick Give links to Facebook and the reel autoplays muted", async ({ page }, testInfo) => {
+  await page.route("**/api/chms/public", (route) => route.fulfill({ json: [] }));
   const videoRequests: string[] = [];
   page.on("request", (request) => {
     if (request.url().includes("/overcomers/church-video.mp4")) videoRequests.push(request.url());
   });
   await page.goto("/");
+  const reel = page.locator("video");
+  await reel.scrollIntoViewIfNeeded();
+  await expect(reel).toHaveJSProperty("autoplay", true);
+  await expect(reel).toHaveJSProperty("muted", true);
+  await expect(reel).toHaveJSProperty("controls", true);
+  await expect.poll(() => reel.evaluate((video) => (video as HTMLVideoElement).currentTime)).toBeGreaterThan(0);
+  expect(videoRequests.length).toBeGreaterThan(0);
   await page.getByRole("button", { name: "₱50", exact: true }).click();
   const givingLink = page.getByRole("link", { name: "Ask about giving ₱50", exact: true });
   await expect(givingLink).toHaveAttribute("href", "https://www.facebook.com/theovercomerchurch");
   await expect(givingLink).toHaveAttribute("target", "_blank");
-  const reel = page.locator("video");
-  await expect(reel).toHaveAttribute("preload", "none");
   await expect(reel).toHaveAttribute("poster", "/overcomers/church-reel-poster.webp");
   await expect(reel.locator('track[kind="captions"][srclang="en"]')).toHaveAttribute("src", "/overcomers/church-reel-en.vtt");
   await page.getByText("Read the sanctuary reel description", { exact: true }).click();
   await expect(page.locator("#sanctuary-reel-description")).toBeVisible();
-  expect(await reel.getAttribute("autoplay")).toBeNull();
-  expect(videoRequests).toEqual([]);
   const metrics = await page.evaluate(() => {
     const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming;
     return {
@@ -725,7 +751,7 @@ test("Quick Give links to Facebook and the reel waits for playback", async ({ pa
     };
   });
   await testInfo.attach("landing-navigation", {
-    body: JSON.stringify({ ...metrics, videoRequestsBeforePlay: videoRequests.length }, null, 2),
+    body: JSON.stringify({ ...metrics, videoRequests: videoRequests.length }, null, 2),
     contentType: "application/json",
   });
 });

@@ -151,6 +151,21 @@ export default function Home() {
   const menuButton = useRef<HTMLButtonElement>(null);
   const navigation = useRef<HTMLElement>(null);
   const activeSpotlight = useRef<HTMLElement | null>(null);
+  const sanctuaryReel = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const video = sanctuaryReel.current;
+    if (!video) return;
+
+    // Retry once on entry for browsers that defer autoplay below the fold.
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry?.isIntersecting) return;
+      observer.disconnect();
+      if (video.paused && !video.ended) void video.play().catch(() => {});
+    });
+    observer.observe(video);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     if (menuOpen) navigation.current?.querySelector("a")?.focus();
@@ -246,7 +261,9 @@ export default function Home() {
               <h1>{heroTitle === "A place to belong. A faith to grow." ? <>A place to <em>belong.</em><br />A faith to grow.</> : heroTitle}</h1>
               <p className={styles.heroCopy}>{content.hero_subtitle || "Join us at Overcomers Church to worship Jesus, hear the Word of God, and grow in faith together."}</p>
               <div className={styles.heroActions}>
-                <a className={styles.primaryAction} data-spotlight href="#sunday-worship">Plan a Visit <Icon name="north_east" /></a>
+                <a className={styles.primaryAction} data-spotlight href={facebookPage} target="_blank" rel="noopener noreferrer">
+                  Plan a Visit <Icon name="north_east" />
+                </a>
                 <a className={styles.watchAction} data-spotlight="dark" href="https://www.youtube.com/@theovercomerchurch" target="_blank" rel="noopener noreferrer">
                   <Icon name="play_circle" /> Watch Live
                 </a>
@@ -280,7 +297,7 @@ export default function Home() {
             </div>
             <div className={styles.reelColumn} id="watch">
               <div className={styles.reel} data-spotlight="media">
-                <video aria-label="UPCI Overcomers Church sanctuary reel" aria-describedby="sanctuary-reel-description" playsInline controls preload="none" poster={`${assets}/church-reel-poster.webp`}>
+                <video ref={sanctuaryReel} aria-label="UPCI Overcomers Church sanctuary reel" aria-describedby="sanctuary-reel-description" autoPlay muted playsInline controls poster={`${assets}/church-reel-poster.webp`}>
                   <source src={`${assets}/church-video.mp4`} type="video/mp4" />
                   <track kind="captions" src={`${assets}/church-reel-en.vtt`} srcLang="en" label="English" />
                   Your browser does not support embedded video.

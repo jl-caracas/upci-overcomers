@@ -52,7 +52,7 @@ import {
 } from "./ui";
 
 type Module = {
-  key: Exclude<NavigationIconName, "signOut" | "profile">;
+  key: Exclude<NavigationIconName, "signOut" | "profile" | "edit" | "trash">;
   label: string;
   dockLabel: string;
   permission?: string;

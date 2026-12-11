@@ -63,6 +63,7 @@ export const filipino = new Map<string, string>(Object.entries({
   "Delete event": "Burahin ang gawain",
   "Permanently delete this event?": "Permanenteng burahin ang gawaing ito?",
   "Edit announcement": "I-edit ang anunsyo",
+  "Edit announcements": "I-edit ang mga anunsyo",
   "Delete announcement": "Burahin ang anunsyo",
   "Permanently delete this announcement?": "Permanenteng burahin ang anunsyong ito?",
   "Confirm deletion": "Kumpirmahin ang pagbura",
