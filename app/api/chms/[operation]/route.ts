@@ -1,6 +1,8 @@
 import { after, NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import {
+  canManageCredentials,
+  changePin,
   identity,
   RequestError,
   requirePermission,
@@ -56,6 +58,44 @@ async function readForm(request: NextRequest) {
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
     throw new RequestError("Submit a valid form.");
+  }
+}
+
+// Confirm the password in a fresh Auth session without replacing the browser's cookies.
+async function changePassword(user: Awaited<ReturnType<typeof identity>>, input: FormData) {
+  if (!user.auth || !user.signInEmail) throw new RequestError("Password changes require an email sign-in account.", 403);
+  const current = input.get("current_password");
+  const password = input.get("new_password");
+  if (typeof current !== "string" || !current || current.length > 128) {
+    throw new RequestError("Enter your current password.");
+  }
+  if (typeof password !== "string" || password.length < 8 || password.length > 128) {
+    throw new RequestError("Enter a new password between 8 and 128 characters.");
+  }
+  if (password !== input.get("confirm_password")) throw new RequestError("The new passwords do not match.");
+  if (password === current) throw new RequestError("Choose a different password.");
+
+  const fresh = transientAuthClient();
+  const { data, error } = await fresh.auth.signInWithPassword({ email: user.signInEmail, password: current });
+  if (error) throw authServiceError(error, error.code === "invalid_credentials"
+    ? "The current password did not match."
+    : "Password verification is unavailable. Try again.");
+  try {
+    if (data.user?.id !== user.id || !data.session) {
+      throw new RequestError("Sign in again before changing your password.", 401);
+    }
+    const { error: updateError } = await fresh.auth.updateUser({ password, current_password: current });
+    if (updateError) {
+      const messages: Record<string, string> = {
+        weak_password: "Choose a stronger password.",
+        same_password: "Choose a different password.",
+        current_password_mismatch: "The current password did not match.",
+      };
+      throw authServiceError(updateError, messages[updateError.code ?? ""] || "Your password could not be changed. Try again.");
+    }
+    await user.auth.auth.signOut({ scope: "local" });
+  } finally {
+    await fresh.auth.signOut({ scope: "local" });
   }
 }
 
@@ -334,6 +374,21 @@ export async function POST(request: NextRequest, context: Context) {
     }
     if (!user.unlocked)
       throw new RequestError("Unlock your portal with your PIN.", 423);
+    if (operation === "change-pin" || operation === "change-password") {
+      requirePermission(user, "member.read_self");
+      if (!canManageCredentials(user)) {
+        throw new RequestError("Sign in with your member account to change credentials.", 403);
+      }
+      if (operation === "change-password") {
+        await changePassword(user, input);
+      } else {
+        const currentPin = String(input.get("current_pin") || "");
+        const newPin = String(input.get("new_pin") || "");
+        if (newPin !== input.get("confirm_pin")) throw new RequestError("The new PINs do not match.");
+        await changePin(user, currentPin, newPin);
+      }
+      return json({ ok: true });
+    }
     if (["enable-device-notifications", "disable-device-notifications", "device-notification-status", "test-device-notification"].includes(operation)) {
       requirePermission(user, "notifications.read_self");
       if (operation === "disable-device-notifications") {

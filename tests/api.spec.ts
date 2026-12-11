@@ -15,9 +15,17 @@ test("production public content returns only public fields", async ({ request })
 });
 
 test("anonymous users cannot read private records or request a backup", async ({ request, baseURL }) => {
-  for (const resource of ["status", "directory", "member-record", "giving", "finance", "security"]) {
+  for (const resource of ["status", "profile", "directory", "member-record", "giving", "finance", "security"]) {
     const response = await request.get("/api/chms/" + resource);
     expect(response.status(), resource).toBe(401);
+    expect(response.headers()["cache-control"]).toContain("no-store");
+  }
+  for (const action of ["save-profile", "change-password", "change-pin", "edit-event", "delete-event", "edit-announcement", "delete-announcement"]) {
+    const response = await request.post("/api/chms/" + action, {
+      headers: { Origin: new URL(baseURL!).origin },
+      form: {},
+    });
+    expect(response.status(), action).toBe(401);
     expect(response.headers()["cache-control"]).toContain("no-store");
   }
   const backup = await request.post("/api/chms/backup?kind=files", {

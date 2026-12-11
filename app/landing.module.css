@@ -173,58 +173,30 @@
   box-shadow: var(--large-shadow);
 }
 
-.hero::before, .giving::before {
+.giving::before {
   position: absolute;
   z-index: -1;
   inset: 0;
-  background: radial-gradient(circle at top right, rgb(119 87 164 / 12%), transparent 28%),
-    radial-gradient(circle at bottom left, rgb(119 87 164 / 5%), transparent 25%);
+  background: radial-gradient(circle at bottom right, rgb(119 87 164 / 11%), transparent 45%);
   content: "";
 }
 
 .heroImage { position: absolute; z-index: -2; inset: 0; }
-.heroImage img { object-fit: cover; opacity: .72; filter: grayscale(1); }
+.heroImage img { object-fit: cover; }
 .heroImage::after {
   position: absolute;
   inset: 0;
-  background: linear-gradient(to top, var(--dark), rgb(13 13 17 / 45%) 58%, rgb(13 13 17 / 58%));
+  background: linear-gradient(to bottom, rgb(0 0 0 / 58%), rgb(0 0 0 / 65%) 55%, rgb(0 0 0 / 83%));
   content: "";
 }
 
-.rings {
-  position: absolute;
-  z-index: -1;
-  display: grid;
-  place-items: center;
-  top: 50%;
-  right: 0;
-  width: 33.75rem;
-  aspect-ratio: 1;
-  transform: translate(25%, -50%);
-}
-
-.rings, .rings div { border: 1px solid rgb(255 255 255 / 12%); border-radius: 50%; }
-.rings > div { display: grid; place-items: center; width: 75%; aspect-ratio: 1; }
-.rings > div > div { width: 50%; aspect-ratio: 1; }
-
-.star {
-  position: absolute;
-  z-index: -1;
-  top: 4rem;
-  right: 8rem;
-  width: 2.5rem;
-  color: var(--lavender-bright);
-  filter: drop-shadow(0 0 12px rgb(255 255 255 / 20%));
-}
-
 .heroInner {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  min-height: calc(100svh - var(--header-height));
-  padding-block: clamp(2.75rem, 8svh, 5rem) clamp(2rem, 5svh, 3.5rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(17rem, 22rem);
+  align-items: center;
+  gap: clamp(1.75rem, 4vw, 3rem);
+  padding-block: clamp(2.5rem, 6vw, 5rem);
 }
-.heroInner > div:first-child { margin-block: auto; }
 
 .site .welcomeBadge {
   display: inline-flex;
@@ -240,14 +212,7 @@
   backdrop-filter: blur(12px);
 }
 
-.welcomeBadge::before, .reelLabel::before {
-  width: .5rem;
-  height: .5rem;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: #b49acf;
-  content: "";
-}
+.welcomeBadge .icon { font-size: 1rem; }
 
 .site .hero h1 { margin-bottom: 1.5rem; font-size: clamp(2.375rem, 6vw, 4.25rem); letter-spacing: -.02em; }
 .hero h1 em { color: var(--lavender-bright); }
@@ -279,22 +244,36 @@
 .primaryAction .icon, .watchAction .icon { font-size: 1.125rem; }
 .watchAction .icon { color: var(--lavender-bright); }
 
-.serviceStrip {
+.worshipCard {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 1.5rem;
-  margin-top: 3rem;
-  padding-top: 2rem;
-  border-top: 1px solid rgb(255 255 255 / 10%);
+  gap: .875rem;
+  padding: clamp(1.25rem, 3vw, 2rem);
+  border: 1px solid #ffffff40;
+  border-radius: 1.25rem;
+  background: rgb(18 16 22 / 85%);
+  box-shadow: 0 1rem 2.5rem #0005;
 }
-
-.serviceStrip > div { display: flex; align-items: center; gap: .75rem; font-size: 1.25rem; font-weight: 600; line-height: 1.4; }
-.serviceStrip > div:last-child { grid-column: 3; }
-.serviceStrip .eyebrow { color: var(--surface-blue); }
-.serviceIcon { display: grid; place-items: center; flex-shrink: 0; width: 2.5rem; height: 2.5rem; border-radius: .75rem; color: var(--lavender-bright); background: rgb(255 255 255 / 10%); }
+.worshipCard :is(h2, p) { display: flex; align-items: flex-start; gap: .75rem; }
+.site .worshipCard h2 { font-size: 1.75rem; }
+.worshipCard h2 .icon { font-size: 1.75rem; }
+.worshipCard p { color: var(--surface-blue); }
+.worshipCard .icon { color: var(--lavender-bright); }
+.worshipCard .worshipTimes { color: white; font-weight: 700; }
+.site .directionsLink {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  justify-self: start;
+  min-height: 44px;
+  color: var(--lavender-bright);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.directionsLink .icon { font-size: 1rem; }
 
 .welcomeSection { padding-block: 6.5rem 3rem; }
-.welcomeGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 3rem; margin-bottom: 4rem; }
+.welcomeGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 3rem; margin-bottom: 4rem; }
 .welcomeCopy, .givingCopy { display: flex; flex-direction: column; gap: 1rem; }
 .welcomeCopy > p:last-of-type { color: var(--muted); font-size: 1.125rem; line-height: 1.67; }
 .years { padding-top: .5rem; }
@@ -322,7 +301,14 @@
   font-weight: 700;
   pointer-events: none;
 }
-.reelLabel::before { background: #10b981; }
+.reelLabel::before {
+  width: .5rem;
+  height: .5rem;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #10b981;
+  content: "";
+}
 
 .site .scripture {
   position: absolute;
@@ -454,7 +440,6 @@
 
 .givingSection { padding-bottom: 5rem; }
 .giving { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: 2.5rem; padding: 3.5rem; }
-.giving::before { background: radial-gradient(circle at bottom right, rgb(119 87 164 / 11%), transparent 45%); }
 .giving .eyebrow { color: var(--lavender); }
 .quickGive { padding: 2rem; color: var(--ink); }
 .quickGiveHeading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
@@ -521,8 +506,11 @@
   .welcomeGrid, .giving { grid-template-columns: minmax(0, 1fr); }
   .reelColumn { width: min(100%, 28rem); margin-inline: auto; }
   .ministryGrid, .fourColumns, .footerGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .serviceStrip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .serviceStrip > div:last-child { grid-column: auto; }
+}
+
+@media (max-width: 900px) {
+  .heroInner { grid-template-columns: minmax(0, 1fr); }
+  .worshipCard { width: min(100%, 27rem); }
 }
 
 @media (max-width: 767px) {
@@ -530,8 +518,6 @@
   .ministryGrid { grid-template-columns: minmax(0, 1fr); }
   .facebookUpdates { grid-template-columns: minmax(0, 1fr); }
   .facebookCopy { width: min(100%, var(--facebook-frame-width)); justify-self: center; }
-  .rings { display: none; }
-  .star { right: 3rem; }
   .pastor .portrait { width: min(100%, 13rem); }
 }
 
@@ -540,8 +526,8 @@
   .site .footer h2 { font-size: .6875rem; }
   .headerInner .brand { font-size: 1rem; }
   .portalLabel { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
-  .star, .site .scripture { display: none; }
-  .serviceStrip, .fourColumns, .footerGrid { grid-template-columns: minmax(0, 1fr); }
+  .site .scripture { display: none; }
+  .fourColumns, .footerGrid { grid-template-columns: minmax(0, 1fr); }
   .welcomeSection { padding-block: 4rem 3rem; }
   .tallSection { padding-block: 4rem; }
   .facebookUpdates { padding-inline: .625rem; }

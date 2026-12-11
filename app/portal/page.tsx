@@ -7,7 +7,10 @@ import { DeviceNotifications, disableDeviceNotifications } from "./device-notifi
 import { demoAccounts, demoPassword } from "@/lib/demo-login";
 import { Backups } from "./backup";
 import { NavigationIcon, type NavigationIconName } from "./navigation-icon";
+import { Profile } from "./profile";
+import { AccessibilityButton, PortalPreferences, usePortalText } from "./preferences";
 import {
+  Fragment,
   type ComponentProps,
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -49,10 +52,11 @@ import {
 } from "./ui";
 
 type Module = {
-  key: Exclude<NavigationIconName, "signOut">;
+  key: Exclude<NavigationIconName, "signOut" | "profile">;
   label: string;
   dockLabel: string;
   permission?: string;
+  admin?: boolean;
 };
 
 const modules: Module[] = [
@@ -61,9 +65,9 @@ const modules: Module[] = [
   { key: "calendar", label: "Church Calendar", dockLabel: "Calendar", permission: "member.directory" },
   { key: "giving", label: "My Giving", dockLabel: "Giving", permission: "giving.read_self" },
   { key: "reservations", label: "Building Reservations", dockLabel: "Bookings", permission: "reservation.request" },
-  { key: "finance", label: "Finance Management", dockLabel: "Finance", permission: "finance.record" },
-  { key: "site", label: "Website Editor", dockLabel: "Website", permission: "site.manage" },
-  { key: "security", label: "Security & Roles", dockLabel: "Security", permission: "security.roles" },
+  { key: "finance", label: "Finance Management", dockLabel: "Finance", permission: "finance.record", admin: true },
+  { key: "site", label: "Website Editor", dockLabel: "Website", permission: "site.manage", admin: true },
+  { key: "security", label: "Security & Roles", dockLabel: "Security", permission: "security.roles", admin: true },
 ];
 const sectionFreshFor = 30_000;
 const sectionCacheLimit = 24;
@@ -467,6 +471,7 @@ function Dashboard({
   openNotifications?: () => void;
   refresh: () => void;
 }) {
+  const t = usePortalText();
   const today = localDate();
   const canGive = status.permissions.includes("giving.read_self");
   const canUpload = status.permissions.includes("giving.receipt_upload");
@@ -494,12 +499,12 @@ function Dashboard({
     <div className="overview">
       <div className="overview-heading">
         <div>
-          <p>Welcome, {status.name}</p>
-          <h1>Overview</h1>
+          <p>{t("Welcome")}, {status.name}</p>
+          <h1>{t("Overview")}</h1>
         </div>
         <span className="overview-date">{dateLabel(today)}</span>
       </div>
-      {error && <div className="notice"><span role="alert">{error}</span><button className="btn btn-sm btn-outline" type="button" onClick={refresh}>Try again</button></div>}
+      {error && <div className="notice"><span role="alert">{error}</span><button className="btn btn-sm btn-outline" type="button" onClick={refresh}>{t("Try again")}</button></div>}
       {(canGive || canReport) && (
         <GivingDashboard
           today={today}
@@ -513,29 +518,29 @@ function Dashboard({
         />
       )}
       {(overview?.announcements === null || overview?.calendar === null) && (
-        <div className="notice"><span role="status">Some church updates are unavailable.</span><button className="btn btn-sm btn-outline" type="button" onClick={refresh}>Try again</button></div>
+        <div className="notice"><span role="status">{t("Some church updates are unavailable.")}</span><button className="btn btn-sm btn-outline" type="button" onClick={refresh}>{t("Try again")}</button></div>
       )}
       {(community || shortcuts.length > 0 || openNotifications) && (
         <section className="overview-community" aria-labelledby="church-life">
-          <h2 id="church-life">Church life</h2>
+          <h2 id="church-life">{t("Church life")}</h2>
           <div className="overview-community-grid">
             {community && <Card title="Announcements">
               {overview?.announcements?.rows.slice(0, 3).map((row) => <div className="list-item" key={row.id}><div className="list-content"><h4>{row.title}</h4><p>{row.content.slice(0, 120)}</p></div></div>)}
-              {overview?.announcements?.rows.length === 0 && <p className="empty">No announcements yet.</p>}
-              <button className="btn btn-ghost btn-sm" type="button" onClick={() => navigate("announcements")}>View announcements</button>
+              {overview?.announcements?.rows.length === 0 && <p className="empty">{t("No announcements yet.")}</p>}
+              <button className="btn btn-ghost btn-sm" type="button" onClick={() => navigate("announcements")}>{t("View announcements")}</button>
             </Card>}
             {community && <Card title="Upcoming events">
               {events?.map((row) => <div className="list-item" key={row.id}><div className="list-content"><h4>{row.title}</h4><p>{row.description || "Church event"}</p></div><span className="list-date">{dateLabel(row.starts_at || row.event_date)}</span></div>)}
-              {events?.length === 0 && <p className="empty">No more events this month.</p>}
-              <button className="btn btn-ghost btn-sm" type="button" onClick={() => navigate("calendar")}>Open calendar</button>
+              {events?.length === 0 && <p className="empty">{t("No more events this month.")}</p>}
+              <button className="btn btn-ghost btn-sm" type="button" onClick={() => navigate("calendar")}>{t("Open calendar")}</button>
             </Card>}
             {openNotifications && <Card title="Notifications">
               {unread.slice(0, 3).map((row) => <div className="list-item" key={row.id}><div className="list-content"><h4>{row.title}</h4><p>{row.message}</p></div></div>)}
-              {inbox && !unread.length && <p className="empty">You are all caught up.</p>}
+              {inbox && !unread.length && <p className="empty">{t("You are all caught up.")}</p>}
               <button className="btn btn-ghost btn-sm" type="button" onClick={openNotifications}>View notifications{inbox?.unreadCount ? ` (${inbox.unreadCount} unread)` : ""}</button>
             </Card>}
             {shortcuts.length > 0 && <Card title="Quick access">
-              <div className="overview-shortcuts">{shortcuts.map(([key, label, icon]) => <button className="btn btn-outline btn-sm" key={key} type="button" onClick={() => navigate(key)}><span aria-hidden="true">{icon}</span>{label}</button>)}</div>
+              <div className="overview-shortcuts">{shortcuts.map(([key, label, icon]) => <button className="btn btn-outline btn-sm" key={key} type="button" onClick={() => navigate(key)}><span aria-hidden="true">{icon}</span>{t(label)}</button>)}</div>
             </Card>}
           </div>
         </section>
@@ -690,6 +695,7 @@ function Security({
 
 // Load the active portal section and refresh it when the page number or filters change.
 function Section({ view, status, initialPrayer, focusAnnouncements, refresh, ...loader }: SectionProps) {
+  const t = usePortalText();
   const [lastLoaded, setLastLoaded] = useState<{ path: string; entry: SectionEntry; status: Status }>();
   const [page, setPage] = useState(1);
   const [directoryFilters, setDirectoryFilters] = useState<DirectoryFilters>({
@@ -708,7 +714,7 @@ function Section({ view, status, initialPrayer, focusAnnouncements, refresh, ...
     ...(view === "directory" ? directoryFilters : {}),
     ...(view === "calendar" ? { include: "announcement-feed" } : {}),
   }).toString();
-  const path = view + "?" + query;
+  const path = view === "profile" ? view : view + "?" + query;
   const { cached, error } = useSectionLoad(path, loader, fetchSection, view === "directory" ? 180 : 0);
   if (cached && (cached !== lastLoaded?.entry || status !== lastLoaded.status)) {
     setLastLoaded({ path, entry: cached, status });
@@ -731,13 +737,17 @@ function Section({ view, status, initialPrayer, focusAnnouncements, refresh, ...
   if (!data)
     return (
       <p role="status" className="muted">
-        Loading {sectionLabel?.toLowerCase()}…
+        {view === "profile" ? t("Loading your profile…") : `Loading ${sectionLabel?.toLowerCase()}…`}
       </p>
     );
 
   const shared = { refresh, status };
   let section: React.ReactNode;
   switch (view) {
+    case "profile":
+      section = <Profile data={data as ComponentProps<typeof Profile>["data"]}
+        canEdit={status.permissions.includes("member.edit_basic")} refresh={refresh} recheck={loader.recheck} />;
+      break;
     case "calendar":
       section = (
         <Calendar
@@ -829,6 +839,11 @@ function moveDockFocus(event: ReactKeyboardEvent<HTMLElement>) {
 
 // Check the session and show sign-in, PIN unlock, or the sections available to the member.
 export default function Portal() {
+  return <PortalPreferences><PortalContent /></PortalPreferences>;
+}
+
+function PortalContent() {
+  const t = usePortalText();
   const [status, setStatus] = useState<Status | null>();
   const [demoMode, setDemoMode] = useState<boolean>();
   const [failure, setFailure] = useState("");
@@ -1148,39 +1163,43 @@ export default function Portal() {
 
   const canReadDirectory = status.permissions.includes("member.directory");
   const canManageMembers = canOpenMemberManagement(status.permissions);
+  const canOpenProfile = status.permissions.includes("member.read_self");
+  const showProfile = view === "profile" && canOpenProfile;
   const available = modules.filter(
     (module) =>
       !module.permission || status.permissions.includes(module.permission) ||
       (module.key === "reservations" && status.permissions.includes("reservation.approve")) ||
       (module.key === "directory" && canManageMembers),
   );
+  const firstAdminModule = available.find((module) => module.admin);
   const dockView = view === "prayer" || view === "members" ? "directory" : view === "announcements" ? "calendar" : view;
   const active = available.find((module) => module.key === dockView) ?? available[0];
   const managingMembers = active.key === "directory" && canManageMembers && (view === "members" || !canReadDirectory);
-  const section = managingMembers ? "members" : active.key;
-  const title = managingMembers ? "Member Management" : active.label;
+  const section = showProfile ? "profile" : managingMembers ? "members" : active.key;
+  const title = t(showProfile ? "My Profile" : managingMembers ? "Member Management" : active.label);
   const unreadCount = inbox?.unreadCount ?? 0;
   return (
     <div className="shell">
-      <a className="skip-link" href="#portal-content">Skip to main content</a>
+      <a className="skip-link" href="#portal-content">{t("Skip to main content")}</a>
       <header className="topbar liquid-header">
         <div className="top-left">
           <Link href="/" className="portal-home" aria-label="Overcomers Church homepage">
             <Image className="brand-mark" src="/overcomers/app-icon-192.png" alt="" width={38} height={38} />
           </Link>
           <div className="crumb">
-            <span>{status.defense ? "Defense demo" : "Member portal"} / </span>
+            <span>{status.defense ? "Defense demo" : t("Member portal")} / </span>
             <b>{title}</b>
           </div>
         </div>
         <div className="top-right">
+          <AccessibilityButton onOpen={() => setInboxOpen(false)} />
           {status.defense && (
             <button
               type="button"
               className="btn btn-outline"
               onClick={signOut}
             >
-              Switch account
+              {t("Switch account")}
             </button>
           )}
           {canReadNotifications && (
@@ -1189,7 +1208,7 @@ export default function Portal() {
                 ref={bell}
                 className="icon-btn has-dot"
                 type="button"
-                aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : "Notifications"}
+                aria-label={unreadCount ? `${t("Notifications")}, ${unreadCount} ${t("unread")}` : t("Notifications")}
                 aria-expanded={inboxOpen}
                 aria-controls={inboxId}
                 onClick={inboxOpen ? () => setInboxOpen(false) : openInbox}
@@ -1205,10 +1224,10 @@ export default function Portal() {
                 {inboxError ? (
                   <div className="notification-panel-status stack-sm">
                     <p className="form-error" role="alert">{inboxError}</p>
-                    <div><button className="btn btn-outline btn-sm" type="button" onClick={refreshInbox}>Try again</button></div>
+                    <div><button className="btn btn-outline btn-sm" type="button" onClick={refreshInbox}>{t("Try again")}</button></div>
                   </div>
                 ) : !inbox && (
-                  <p className="notification-panel-status muted" role="status">Loading notifications…</p>
+                  <p className="notification-panel-status muted" role="status">{t("Loading notifications…")}</p>
                 )}
               </div>
               {!inboxOpen && inboxNotice && (
@@ -1218,8 +1237,8 @@ export default function Portal() {
                     <p>{inboxNotice.message}</p>
                   </div>
                   <div className="portal-tabs">
-                    <button className="btn btn-dark btn-sm" type="button" onClick={openInbox}>Open inbox</button>
-                    <button className="btn btn-outline btn-sm" type="button" onClick={() => setInboxNotice(null)}>Dismiss</button>
+                    <button className="btn btn-dark btn-sm" type="button" onClick={openInbox}>{t("Open inbox")}</button>
+                    <button className="btn btn-outline btn-sm" type="button" onClick={() => setInboxNotice(null)}>{t("Dismiss")}</button>
                   </div>
                 </div>
               )}
@@ -1227,25 +1246,31 @@ export default function Portal() {
           )}
           <InstallAppButton />
           <span className="user-chip">{status.name}</span>
+          {canOpenProfile && (
+            <button className="icon-btn" type="button" onClick={() => navigate("profile")}
+              aria-label={t("My Profile")} title={t("My Profile")} aria-current={showProfile ? "page" : undefined}>
+              <NavigationIcon name="profile" />
+            </button>
+          )}
           {!status.defense && (
-            <button className="icon-btn" type="button" onClick={signOut} aria-label="Sign out" title="Sign out">
+            <button className="icon-btn" type="button" onClick={signOut} aria-label={t("Sign out")} title={t("Sign out")}>
               <NavigationIcon name="signOut" />
             </button>
           )}
         </div>
       </header>
       <main className="content" id="portal-content" tabIndex={-1}>
-        {active.key !== "dashboard" && (
+        {section !== "dashboard" && (
           <div className="page-top">
             <h1 className="page-title">{title}</h1>
             {active.key === "directory" && canReadDirectory && canManageMembers && (
               <div className="page-actions">
                 {managingMembers ? (
-                  <button type="button" className="btn btn-outline" onClick={() => navigate("directory")}>Back to directory</button>
+                  <button type="button" className="btn btn-outline" onClick={() => navigate("directory")}>{t("Back to directory")}</button>
                 ) : (
                   <button type="button" className="btn btn-dark" onClick={() => navigate("members")}>
                     <NavigationIcon name="members" />
-                    Manage members
+                    {t("Manage members")}
                   </button>
                 )}
               </div>
@@ -1257,7 +1282,7 @@ export default function Portal() {
             {failure}
           </p>
         )}
-        {active.key === "dashboard" ? (
+        {section === "dashboard" ? (
           <Dashboard
             status={status}
             refresh={refreshSections}
@@ -1283,19 +1308,21 @@ export default function Portal() {
           />
         )}
       </main>
-      <nav className="portal-dock" aria-label="Portal navigation" onKeyDown={moveDockFocus}>
+      <nav className="portal-dock" aria-label={t("Portal navigation")} onKeyDown={moveDockFocus}>
         <div className="dock-items">
           {available.map((module) => (
-            <button
-              key={module.key}
-              className="dock-item"
-              type="button"
-              aria-current={module.key === active.key ? "page" : undefined}
-              onClick={() => navigate(module.key)}
-            >
-              <span className="dock-icon"><NavigationIcon name={module.key} /></span>
-              <span className="dock-label">{module.dockLabel}</span>
-            </button>
+            <Fragment key={module.key}>
+              {module === firstAdminModule && <span className="dock-divider" aria-hidden="true" />}
+              <button
+                className="dock-item"
+                type="button"
+                aria-current={!showProfile && module.key === active.key ? "page" : undefined}
+                onClick={() => navigate(module.key)}
+              >
+                <span className="dock-icon"><NavigationIcon name={module.key} /></span>
+                <span className="dock-label">{t(module.dockLabel)}</span>
+              </button>
+            </Fragment>
           ))}
         </div>
       </nav>

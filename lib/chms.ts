@@ -117,6 +117,7 @@ async function demoIdentity() {
 
   return {
     auth: null,
+    signInEmail: null,
     db,
     id: account.id,
     member,
@@ -252,6 +253,7 @@ export async function identity(
   );
   return {
     auth,
+    signInEmail: user.user.email ?? null,
     db,
     id,
     member,
@@ -270,6 +272,10 @@ export type Identity = Awaited<ReturnType<typeof identity>>;
 export function canCreateBackup(user: Identity) {
   return Boolean(user.auth && user.unlocked && !user.inDefenseSession &&
     user.roles.includes("super_admin") && user.permissions.includes("security.roles"));
+}
+
+export function canManageCredentials(user: Identity) {
+  return Boolean(user.auth && !user.inDefenseSession);
 }
 
 // Stop the request if the account lacks permission for this action, even if it reaches the server directly.
@@ -297,73 +303,100 @@ async function pinHash(pin: string, salt: string) {
   return (await derive(pin + pepper, salt, 64)) as Buffer;
 }
 
-// Set or check the PIN, limit failed attempts, and unlock this browser session.
-export async function unlock(user: Identity, pin: string) {
+function validatePin(pin: string) {
   if (!/^\d{6}$/.test(pin)) throw new RequestError("Enter a six-digit PIN.");
-  const { db, id, credential } = user;
-  const now = new Date();
-  if (credential?.locked_until && new Date(credential.locked_until) > now) {
+}
+
+async function createPinVerifier(pin: string) {
+  const salt = randomBytes(24).toString("hex");
+  return salt + ":" + (await pinHash(pin, salt)).toString("hex");
+}
+
+// Use the same attempt limit and compare-and-swap for unlocks and PIN changes.
+async function checkPin(
+  user: Identity,
+  credential: NonNullable<Identity["credential"]>,
+  pin: string,
+  now: Date,
+  newPin?: string,
+) {
+  if (credential.locked_until && new Date(credential.locked_until) > now) {
     throw new RequestError("Too many attempts. Try again in 15 minutes.", 429);
   }
+  const [salt, verifier] = credential.pin_verifier.split(":");
+  if (!salt || !/^[a-f0-9]{128}$/.test(verifier || "")) {
+    throw new RequestError("This PIN needs to be reset by an administrator.", 409);
+  }
+  const valid = timingSafeEqual(await pinHash(pin, salt), Buffer.from(verifier, "hex"));
+  const attempts = credential.locked_until ? 1 : credential.failed_attempts + 1;
+  const lock = !valid && attempts >= 5;
+  const replacement = valid && newPin !== undefined ? {
+    pin_verifier: await createPinVerifier(newPin),
+    credential_version: credential.credential_version + 1,
+    changed_at: now.toISOString(),
+  } : {};
+  let update = user.db.from("member_pin_credentials").update({
+    ...replacement,
+    failed_attempts: valid ? 0 : attempts,
+    locked_until: lock ? new Date(now.getTime() + 900_000).toISOString() : null,
+  }).eq("account_id", user.id)
+    .eq("credential_version", credential.credential_version)
+    .eq("changed_at", credential.changed_at)
+    .eq("failed_attempts", credential.failed_attempts);
+  update = credential.locked_until
+    ? update.eq("locked_until", credential.locked_until)
+    : update.is("locked_until", null);
+  if (!result(await update.select("account_id").maybeSingle())) {
+    throw new RequestError("Another PIN attempt just completed. Try again.", 409);
+  }
+  if (!valid) {
+    throw new RequestError(
+      lock ? "Too many attempts. Try again in 15 minutes." : "The PIN did not match.",
+      lock ? 429 : 400,
+    );
+  }
+}
+
+export async function changePin(user: Identity, currentPin: string, newPin: string) {
+  validatePin(currentPin);
+  validatePin(newPin);
+  if (currentPin === newPin) throw new RequestError("Choose a different PIN.");
+  if (!user.credential) throw new RequestError("Set your portal PIN first.", 409);
+  // Unlocks issued for earlier versions stop working as soon as the credential changes.
+  await checkPin(user, user.credential, currentPin, new Date(), newPin);
+}
+
+// Set or check the PIN and unlock this browser session.
+export async function unlock(user: Identity, pin: string) {
+  validatePin(pin);
+  const { db, id, credential } = user;
+  const now = new Date();
   if (!credential) {
-    const salt = randomBytes(24).toString("hex");
-    const verifier = (await pinHash(pin, salt)).toString("hex");
     result(
       await db
         .from("member_pin_credentials")
-        .insert({ account_id: id, pin_verifier: salt + ":" + verifier }),
+        .insert({ account_id: id, pin_verifier: await createPinVerifier(pin) }),
     );
   } else {
-    const [salt, verifier] = credential.pin_verifier.split(":");
-    if (!salt || !/^[a-f0-9]{128}$/.test(verifier || ""))
-      throw new RequestError(
-        "This PIN needs to be reset by an administrator.",
-        409,
-      );
-    const valid = timingSafeEqual(
-      await pinHash(pin, salt),
-      Buffer.from(verifier, "hex"),
-    );
-    const attempts = credential.locked_until
-      ? 1
-      : credential.failed_attempts + 1;
-    const lock = !valid && attempts >= 5;
-    let update = db
-      .from("member_pin_credentials")
-      .update({
-        failed_attempts: valid ? 0 : attempts,
-        locked_until: lock
-          ? new Date(now.getTime() + 900_000).toISOString()
-          : null,
-      })
-      .eq("account_id", id)
-      .eq("credential_version", credential.credential_version)
-      .eq("changed_at", credential.changed_at)
-      .eq("failed_attempts", credential.failed_attempts);
-    update = credential.locked_until
-      ? update.eq("locked_until", credential.locked_until)
-      : update.is("locked_until", null);
-    if (!result(await update.select("account_id").maybeSingle()))
-      throw new RequestError(
-        "Another PIN attempt just completed. Try again.",
-        409,
-      );
-    if (!valid)
-      throw new RequestError(
-        lock
-          ? "Too many attempts. Try again in 15 minutes."
-          : "The PIN did not match.",
-        lock ? 429 : 400,
-      );
+    await checkPin(user, credential, pin, now);
   }
-  result(
-    await db.from("pin_unlock_sessions").upsert({
-      account_id: id,
-      auth_session_id: user.sessionId,
-      unlocked_at: now.toISOString(),
-      expires_at: new Date(now.getTime() + 8 * 3_600_000).toISOString(),
-      revoked_at: null,
-      credential_version: credential?.credential_version ?? 1,
-    }),
-  );
+  const version = credential?.credential_version ?? 1;
+  const values = {
+    unlocked_at: now.toISOString(),
+    expires_at: new Date(now.getTime() + 8 * 3_600_000).toISOString(),
+    revoked_at: null,
+    credential_version: version,
+  };
+  const inserted = result(await db.from("pin_unlock_sessions").upsert({
+    account_id: id,
+    auth_session_id: user.sessionId,
+    ...values,
+  }, { ignoreDuplicates: true }).select("account_id").maybeSingle());
+  if (!inserted) {
+    // An unlock already in flight must not overwrite one made with a newer PIN.
+    result(await db.from("pin_unlock_sessions").update(values)
+      .eq("account_id", id)
+      .eq("auth_session_id", user.sessionId)
+      .lte("credential_version", version));
+  }
 }

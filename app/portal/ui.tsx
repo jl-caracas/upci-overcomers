@@ -2,6 +2,8 @@
 
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
+import { usePortalText } from "./preferences";
+
 export const portalPermissionsChanged = "chms-portal-permissions-changed";
 
 // Send a request to the portal server and turn failures into messages the screen can handle.
@@ -84,6 +86,7 @@ export type Status = {
 };
 
 export function Badge({ value }: { value: string }) {
+  const t = usePortalText();
   const label: Record<string, string> = {
     done: "Done",
     missed: "Missed",
@@ -93,7 +96,7 @@ export function Badge({ value }: { value: string }) {
   };
   return (
     <span className={"badge badge-dot " + value}>
-      {label[value] || value.replaceAll("_", " ")}
+      {t(label[value] || value.replaceAll("_", " "))}
     </span>
   );
 }
@@ -105,9 +108,10 @@ export function Card({
   title: string;
   children: ReactNode;
 }) {
+  const t = usePortalText();
   return (
     <section className="card stack">
-      <h2 className="card-title">{title}</h2>
+      <h2 className="card-title">{t(title)}</h2>
       {children}
     </section>
   );
@@ -122,8 +126,9 @@ export function ScrollRegion({
   className?: string;
   children: ReactNode;
 }) {
+  const t = usePortalText();
   return (
-    <div className={className ? `portal-scroll ${className}` : "portal-scroll"} role="region" aria-label={label} tabIndex={0}>
+    <div className={className ? `portal-scroll ${className}` : "portal-scroll"} role="region" aria-label={t(label)} tabIndex={0}>
       {children}
     </div>
   );
@@ -140,7 +145,8 @@ export function Table({
   rows: ReactNode[][];
   empty?: string;
 }) {
-  if (!rows.length) return <p className="muted">{empty}</p>;
+  const t = usePortalText();
+  if (!rows.length) return <p className="muted">{t(empty)}</p>;
   return (
     <ScrollRegion label={label} className="table-wrap">
       <table>
@@ -148,7 +154,7 @@ export function Table({
           <tr>
             {columns.map((column) => (
               <th scope="col" key={column}>
-                {column}
+                {t(column)}
               </th>
             ))}
           </tr>
@@ -172,10 +178,11 @@ export function Field({
   children,
   ...props
 }: React.ComponentProps<"input"> & { label: string; children?: ReactNode }) {
+  const t = usePortalText();
   return (
     <label className="form-field">
-      <span>{label}</span>
-      {children || <input {...props} />}
+      <span>{t(label)}</span>
+      {children || <input {...props} placeholder={props.placeholder && t(props.placeholder)} />}
     </label>
   );
 }
@@ -197,6 +204,7 @@ export function Select({
   required?: boolean;
   onChange?: (value: string) => void;
 }) {
+  const t = usePortalText();
   return (
     <Field label={label}>
       <select
@@ -205,7 +213,7 @@ export function Select({
         required={required}
         onChange={(event) => onChange?.(event.target.value)}
       >
-        {placeholder && <option value="">{placeholder}</option>}
+        {placeholder && <option value="">{t(placeholder)}</option>}
         {options.map(([value, title]) => (
           <option value={value} key={value}>
             {title}
@@ -447,6 +455,7 @@ export function Action({
   successMessage?: string;
   clearFeedbackOnInput?: boolean;
 }) {
+  const t = usePortalText();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
@@ -475,7 +484,7 @@ export function Action({
       {children}
       <div>
         <button className={"btn btn-" + style} disabled={busy}>
-          {busy ? "Please wait…" : label}
+          {t(busy ? "Please wait…" : label)}
         </button>
       </div>
       {message && (
@@ -483,7 +492,7 @@ export function Action({
           className={"form-message" + (failed ? " form-error" : "")}
           role={failed ? "alert" : "status"}
         >
-          {message}
+          {failed ? message : t(message)}
         </p>
       )}
     </form>

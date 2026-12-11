@@ -1,4 +1,4 @@
-import { canCreateBackup, type Identity, RequestError, requirePermission, result, uuid } from "./chms";
+import { canCreateBackup, canManageCredentials, type Identity, RequestError, requirePermission, result, uuid } from "./chms";
 import { canPublishAnnouncements } from "./announcements";
 import { canOpenMemberManagement } from "./member-permissions";
 import { type GivingDay } from "./giving-analytics";
@@ -105,6 +105,20 @@ export async function portalData(
 ) {
   const { db, member, id } = user;
   switch (section) {
+    case "profile": {
+      requirePermission(user, "member.read_self");
+      const profile = result(await db.from("members")
+        .select("first_name,last_name,member_number,email,contact,address")
+        .eq("id", member.id)
+        .eq("status", "active")
+        .maybeSingle());
+      if (!profile) throw new RequestError("Your member profile is unavailable.", 404);
+      return {
+        ...profile,
+        signInEmail: user.signInEmail,
+        canManageCredentials: canManageCredentials(user),
+      };
+    }
     case "announcements": {
       requirePermission(user, "member.directory");
       return readAnnouncementFeed(user);

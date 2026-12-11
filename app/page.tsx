@@ -198,6 +198,7 @@ export default function Home() {
   const name = content.site_name || "UPCI Overcomers Church";
   const location = content.location || "Mother Ignacia, Diliman, Quezon City, Philippines, 1101";
   const schedule = content.service_info || "8:30 AM & 6:00 PM";
+  const directions = `https://www.google.com/maps/dir/?${new URLSearchParams({ api: "1", destination: location })}`;
   const contact = `mailto:${content.contact_email || "upciovercomerschurch@gmail.com"}`;
   const heroTitle = content.hero_title || "A place to belong. A faith to grow.";
 
@@ -237,28 +238,28 @@ export default function Home() {
       <main id="main-content" tabIndex={-1}>
         <section className={styles.hero} data-spotlight="dark">
           <div className={styles.heroImage}>
-            <Image src={`${assets}/hero-background.webp`} alt="" fill sizes="100vw" preload />
+            <Image src={`${assets}/landing-background.jpg`} alt="" fill sizes="100vw" preload />
           </div>
-          <div className={styles.rings} aria-hidden="true"><div><div /></div></div>
-          <svg className={styles.star} aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 0L14.59 9.41L24 12L14.59 14.59L12 24L9.41 14.59L0 12L9.41 9.41L12 0Z" />
-          </svg>
           <div className={`${styles.container} ${styles.heroInner}`}>
             <div>
-              <p className={`${styles.eyebrow} ${styles.welcomeBadge}`}>Welcome to {name}</p>
+              <p className={`${styles.eyebrow} ${styles.welcomeBadge}`}><Icon name="church" /> An Apostolic Church</p>
               <h1>{heroTitle === "A place to belong. A faith to grow." ? <>A place to <em>belong.</em><br />A faith to grow.</> : heroTitle}</h1>
-              <p className={styles.heroCopy}>{content.hero_subtitle || "Worship with us and stay connected with the Overcomers church community. Experience passionate apostolic worship, life-giving biblical truth, and an authentic spiritual family ready to walk with you."}</p>
+              <p className={styles.heroCopy}>{content.hero_subtitle || "Join us at Overcomers Church to worship Jesus, hear the Word of God, and grow in faith together."}</p>
               <div className={styles.heroActions}>
-                <Link className={styles.primaryAction} data-spotlight href="/portal">Open Member Portal <Icon name="north_east" /></Link>
+                <a className={styles.primaryAction} data-spotlight href="#sunday-worship">Plan a Visit <Icon name="north_east" /></a>
                 <a className={styles.watchAction} data-spotlight="dark" href="https://www.youtube.com/@theovercomerchurch" target="_blank" rel="noopener noreferrer">
                   <Icon name="play_circle" /> Watch Live
                 </a>
               </div>
             </div>
-            <div className={styles.serviceStrip}>
-              <div><span className={styles.serviceIcon} data-spotlight="dark"><Icon name="schedule" /></span><div><p className={styles.eyebrow}>Sunday Worship</p><p>{schedule}</p></div></div>
-              <div><span className={styles.serviceIcon} data-spotlight="dark"><Icon name="pin_drop" /></span><div><p className={styles.eyebrow}>Church Sanctuary</p><p>{location}</p></div></div>
-            </div>
+            <section className={styles.worshipCard} id="sunday-worship" aria-labelledby="sunday-worship-heading" tabIndex={-1}>
+              <h2 id="sunday-worship-heading"><Icon name="church" /> Sunday Worship</h2>
+              <p className={styles.worshipTimes}><Icon name="schedule" /> <span>{schedule}</span></p>
+              <p><Icon name="pin_drop" /> <span>{location}</span></p>
+              <a className={styles.directionsLink} href={directions} target="_blank" rel="noopener noreferrer">
+                Get Directions <Icon name="north_east" />
+              </a>
+            </section>
           </div>
         </section>
 

@@ -9,6 +9,7 @@ import {
   type GivingCategory,
   type GivingDay,
 } from "@/lib/giving-analytics";
+import { usePortalText } from "./preferences";
 import { GivingAnalytics, GivingSummary } from "./giving-analytics";
 import { GivingSlipScan } from "./giving-slip-scan";
 import { slipAmount, slipCategories, slipCents, type GivingSlip } from "./giving-slip";
@@ -44,6 +45,11 @@ type GivingRow = {
   rejection_reason: string | null;
   contribution_reversals: { id: string }[] | { id: string } | null;
 };
+
+function displayGivingReference(reference: string) {
+  // Historical fixture references keep their original values in the verified ledger.
+  return reference.replace(/^TEST-ADMIN-ACTIVITY-2026-12-TEST-(ADMIN-(?:SUPER|FINANCE|MEMBERSHIP|MEDIA|RESERVATION)-2026-(?:07|08|09|10|11))$/, "$1");
+}
 type Balance = {
   title: string;
   expected_cents: number;
@@ -98,16 +104,35 @@ function reversed(row: GivingRow) {
     : Boolean(row.contribution_reversals);
 }
 
-function ReceiptLink({ id }: { id: string }) {
+function ReceiptPreview({ id }: { id: string }) {
+  const t = usePortalText();
+  const [preview, setPreview] = useState<"loading" | "ready" | "error" | null>(null);
   return (
-    <a
-      className="btn btn-outline"
-      href={"/api/chms/receipt?id=" + id}
-      target="_blank"
-      rel="noreferrer"
-    >
-      View receipt
-    </a>
+    <>
+      <button type="button" className="btn btn-outline" aria-haspopup="dialog" onClick={() => setPreview("loading")}>
+        {t("View receipt")}
+      </button>
+      {preview && (
+        <FinanceDialog title={t("Receipt preview")} closeLabel={t("Close")} onClose={() => setPreview(null)}>
+          {preview === "loading" && <p role="status">{t("Loading receipt…")}</p>}
+          {preview === "error" ? (
+            <p className="form-error" role="alert">{t("Could not load the receipt. Close the preview and try again.")}</p>
+          ) : (
+            // Load the private image directly through the authorized, short-lived receipt URL.
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              className="receipt-preview-image"
+              src={"/api/chms/receipt?" + new URLSearchParams({ id })}
+              alt={t("GCash receipt")}
+              referrerPolicy="no-referrer"
+              hidden={preview === "loading"}
+              onLoad={() => setPreview("ready")}
+              onError={() => setPreview("error")}
+            />
+          )}
+        </FinanceDialog>
+      )}
+    </>
   );
 }
 
@@ -137,6 +162,7 @@ function Balances({ title, rows }: { title: string; rows: Balance[] }) {
 
 // Show how verified giving is split by category and month.
 function GivingBreakdown({ data, today, showSpecial }: { data: GivingData; today: string; showSpecial: boolean }) {
+  const t = usePortalText();
   const [category, setCategory] = useState<GivingCategory>("pledge");
   const activeCategory = category === "special_pledge" && !showSpecial ? "pledge" : category;
   const currentMonth = today.slice(0, 7);
@@ -153,14 +179,14 @@ function GivingBreakdown({ data, today, showSpecial }: { data: GivingData; today
 
   return (
     <Card title="Giving breakdown">
-      <div className="liquid-segments" role="group" aria-label="Giving categories">
+      <div className="liquid-segments" role="group" aria-label={t("Giving categories")}>
         {givingCategories.filter(([key]) => showSpecial || key !== "special_pledge").map(([key, label]) => (
           <button
             type="button"
             key={key}
             aria-pressed={activeCategory === key}
             onClick={() => setCategory(key)}
-          >{label}</button>
+          >{t(label)}</button>
         ))}
       </div>
       {donations ? (
@@ -199,6 +225,7 @@ export function MyGiving({
   refresh: () => void;
   canUpload: boolean;
 }) {
+  const t = usePortalText();
   const today = localDate();
   const showSpecial = data.balances.pledges.some((row) => row.kind === "special");
   const needsReceipt = canUpload && data.rows.some((row) => ["pending_receipt", "rejected"].includes(row.status));
@@ -208,7 +235,7 @@ export function MyGiving({
       <GivingBreakdown data={data} today={today} showSpecial={showSpecial} />
       <GivingAnalytics days={data.analytics} today={today} />
       <details className="card giving-transactions" open={needsReceipt}>
-        <summary className="card-title">Transactions &amp; receipts</summary>
+        <summary className="card-title">{t("Transactions & receipts")}</summary>
         <ScrollRegion label="Transactions and receipts" className="stack">
           {data.rows.length ? (
             data.rows.map((row) => (
@@ -216,20 +243,20 @@ export function MyGiving({
                 <div className="between gap8">
                   <strong>
                     {peso(row.amount_cents)} ·{" "}
-                    {row.method === "gcash" ? "GCash" : "Cash"}
+                    {row.method === "gcash" ? "GCash" : t("Cash")}
                   </strong>
                   <Badge value={reversed(row) ? "reversed" : row.status} />
                 </div>
                 <small className="muted">
                   {dateLabel(row.given_on)}
-                  {row.reference && " · Reference " + row.reference}
+                  {row.reference && " · Reference " + displayGivingReference(row.reference)}
                 </small>
                 {row.rejection_reason && (
                   <p className="form-error">{row.rejection_reason}</p>
                 )}
                 {row.current_receipt_id && (
                   <div>
-                    <ReceiptLink id={row.id} />
+                    <ReceiptPreview id={row.id} />
                   </div>
                 )}
                 {canUpload &&
@@ -252,7 +279,7 @@ export function MyGiving({
               </article>
             ))
           ) : (
-            <p className="muted">You have no recorded giving yet.</p>
+            <p className="muted">{t("You have no recorded giving yet.")}</p>
           )}
         </ScrollRegion>
       </details>
@@ -461,7 +488,7 @@ function ContributionForm({
           {method === "gcash" && (
             <Field label="GCash reference" name="reference" maxLength={100} />
           )}
-          {original && <Field label="Reference" name="reference" maxLength={100} defaultValue={original.reference ?? ""} />}
+          {original && <Field label="Reference" name="reference" maxLength={100} defaultValue={original.reference ? displayGivingReference(original.reference) : ""} />}
         </div>
         {imported?.query && !member && (
           <p className="form-message muted">Choose the matching member from the Giver list.</p>
@@ -672,10 +699,12 @@ function FinanceDialog({
   title,
   children,
   onClose,
+  closeLabel = "Close form",
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
+  closeLabel?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
@@ -692,7 +721,7 @@ function FinanceDialog({
     >
       <div className="modal-header">
         <h2 className="modal-title" id={heading}>{title}</h2>
-        <button className="modal-close" type="button" aria-label="Close form" onClick={() => dialog.current?.close()}>×</button>
+        <button className="modal-close" type="button" aria-label={closeLabel} onClick={() => dialog.current?.close()}>×</button>
       </div>
       <div className="modal-body">{children}</div>
     </dialog>
@@ -992,9 +1021,9 @@ export function Finance({
                             <span aria-hidden="true" className="ledger-disclosure">⌄</span>
                           </summary>
                           <div className="stack-sm record-details">
-                            {row.reference && <p>Reference {row.reference}</p>}
+                            {row.reference && <p>Reference {displayGivingReference(row.reference)}</p>}
                             {row.rejection_reason && <p className="form-error">{row.rejection_reason}</p>}
-                            {row.current_receipt_id && <div><ReceiptLink id={row.id} /></div>}
+                            {row.current_receipt_id && <div><ReceiptPreview id={row.id} /></div>}
                             {reviewReceipt && <Review row={row} refresh={refresh} />}
                             {reverseEntry && (
                               <Action

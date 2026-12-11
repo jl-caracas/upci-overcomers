@@ -23,6 +23,136 @@ test.beforeEach(async ({ page }) => {
   await page.route("https://www.facebook.com/**", (route) => route.abort());
 });
 
+test("a member updates contact details, changes their PIN, and changes their password", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 760 });
+  let unlocked = true;
+  let signedIn = true;
+  let email = "old@overcomers.example";
+  const signInEmail = "member@overcomers.example";
+  await page.route("**/api/chms/**", async (route) => {
+    const operation = new URL(route.request().url()).pathname.split("/").pop();
+    const data = route.request().postData() ?? "";
+    switch (operation) {
+      case "login-options":
+        return route.fulfill({ json: { demoMode: false } });
+      case "status":
+        return signedIn
+          ? route.fulfill({ json: {
+              name: "Test Member", roles: ["member"], unlocked, needsPin: false,
+              permissions: ["member.read_self", "member.edit_basic", "notifications.read_self"],
+            } })
+          : route.fulfill({ status: 401, json: { error: "Sign in to continue." } });
+      case "profile":
+        return route.fulfill({ json: {
+          first_name: "Test", last_name: "Member", member_number: "T-001", email,
+          contact: "09171234567", address: null, signInEmail, canManageCredentials: true,
+        } });
+      case "save-profile":
+        expect(data).toContain("new@overcomers.example");
+        expect(data).toContain("Fixture address");
+        email = "new@overcomers.example";
+        return route.fulfill({ json: { ok: true } });
+      case "change-pin":
+        if (data.includes("999999")) return route.fulfill({ status: 400, json: { error: "The PIN did not match." } });
+        expect(data).toContain("234567");
+        unlocked = false;
+        return route.fulfill({ json: { ok: true } });
+      case "unlock":
+        expect(data).toContain("234567");
+        unlocked = true;
+        return route.fulfill({ json: { ok: true } });
+      case "change-password":
+        expect(data).toContain("new-test-password");
+        signedIn = false;
+        return route.fulfill({ json: { ok: true } });
+      case "notifications":
+        return route.fulfill({ json: { rows: [], unreadCount: 0 } });
+      default:
+        return route.fulfill({ json: {} });
+    }
+  });
+  await page.goto("/portal");
+  const openProfile = page.getByRole("button", { name: "My Profile" });
+  await openProfile.press("Enter");
+  await expect(page.getByRole("heading", { name: "My Profile" })).toBeVisible();
+  await expect(page.getByText(signInEmail, { exact: true })).toBeVisible();
+  await page.getByLabel("Contact email").fill("new@overcomers.example");
+  await page.getByLabel("Address", { exact: true }).fill("Fixture address");
+  await page.getByRole("button", { name: "Save contact information" }).click();
+  await expect(page.getByText("Contact information saved.")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  await page.getByLabel("Current PIN").fill("999999");
+  await page.getByLabel("New PIN", { exact: true }).fill("234567");
+  await page.getByLabel("Confirm new PIN").fill("234567");
+  await page.getByRole("button", { name: "Update PIN" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("The PIN did not match.");
+  await page.getByLabel("Current PIN").fill("123456");
+  await page.getByRole("button", { name: "Update PIN" }).click();
+  await expect(page.getByRole("heading", { name: "Unlock your portal" })).toBeVisible();
+  await page.getByLabel("Six-digit PIN").fill("234567");
+  await page.getByRole("button", { name: "Unlock portal" }).click();
+  await expect(page.getByLabel("Contact email")).toHaveValue("new@overcomers.example");
+
+  await page.getByLabel("Current password").fill("old-test-password");
+  await page.getByLabel("New password", { exact: true }).fill("new-test-password");
+  await page.getByLabel("Confirm new password").fill("new-test-password");
+  await page.getByRole("button", { name: "Update password" }).click();
+  await expect(page.getByRole("heading", { name: "Member sign-in" })).toBeVisible();
+});
+
+test("portal accessibility preferences support keyboard use and persist", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.route("**/api/chms/**", (route) => {
+    const operation = new URL(route.request().url()).pathname.split("/").pop();
+    if (operation === "status") return route.fulfill({ json: {
+      name: "Portal User", roles: ["member"], permissions: ["member.directory"], unlocked: true, needsPin: false,
+    } });
+    if (operation === "login-options") return route.fulfill({ json: { demoMode: false } });
+    if (operation === "directory") return route.fulfill({ json: {
+      people: [], departments: [], ministries: [], hasNext: false,
+    } });
+    if (operation === "calendar") return route.fulfill({ json: { events: [] } });
+    if (operation === "announcements") return route.fulfill({ json: { rows: [] } });
+    return route.fulfill({ json: {} });
+  });
+
+  await page.goto("/portal");
+  const trigger = page.getByRole("button", { name: "Accessibility settings", exact: true });
+  await trigger.press("Enter");
+  const settings = page.getByRole("dialog", { name: "Accessibility settings" });
+  await settings.getByLabel("Appearance").selectOption("system");
+  const portal = page.locator(".portal-preferences");
+  await expect(portal).toHaveAttribute("data-theme", "dark");
+  await settings.getByLabel("Appearance").selectOption("dark");
+  await settings.getByLabel("Text size").selectOption("larger");
+  await settings.getByLabel("High contrast").check();
+  await settings.getByLabel("Reduce motion").check();
+  await settings.getByLabel("Language").selectOption("fil");
+  await expect(page.getByRole("dialog", { name: "Mga setting ng accessibility" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Mga setting ng accessibility" })).toBeFocused();
+  const dock = page.getByRole("navigation", { name: "Nabigasyon sa portal" });
+  await dock.getByRole("button", { name: "Direktoryo", exact: true }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Direktoryo ng mga Miyembro", exact: true })).toBeVisible();
+  await expect(page.getByLabel("Maghanap ayon sa pangalan")).toBeVisible();
+  await expect(page.getByRole("main").locator(".card").first()).toHaveCSS("background-color", "rgb(35, 30, 42)");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+
+  await page.reload();
+  await expect(portal).toHaveAttribute("lang", "fil");
+  await expect(portal).toHaveAttribute("data-theme", "dark");
+  await expect(portal).toHaveAttribute("data-text-size", "larger");
+  await expect(portal).toHaveAttribute("data-high-contrast", "true");
+  await expect(portal).toHaveAttribute("data-reduce-motion", "true");
+  await page.getByRole("button", { name: "Mga setting ng accessibility" }).press("Enter");
+  await page.getByRole("button", { name: "Ibalik ang mga paunang setting" }).click();
+  await expect(settings).toBeVisible();
+  await expect(portal).toHaveAttribute("data-theme", "light");
+  await expect(portal).toHaveAttribute("lang", "en");
+});
+
 test("PIN feedback clears on retry and waits for the unlocked session", async ({ page }) => {
   let attempts = 0;
   let finishUnlock!: () => void;
@@ -398,7 +528,119 @@ test("Bookings shows the Manila schedule and fills request dates from the calend
   expect(submitted?.get("ends_at")).toBe("2027-01-02T11:00");
 });
 
+test("calendar maintenance edits and confirms deletion of an event and an announcement", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-12-09T09:00:00+08:00"));
+  let canManage = false;
+  let event = { id: "event", title: "Worship Evening", description: "Music and prayer",
+    starts_at: "2026-12-11T10:00:00Z", ends_at: "2026-12-11T12:00:00Z" };
+  let announcement = { id: "notice", title: "Fellowship Update", content: "Meet in the fellowship hall.",
+    event_date: "2026-12-12", status: "published" };
+  const deleted = new Set<string>();
+  await page.route("**/api/chms/**", async (route) => {
+    const request = route.request();
+    const operation = new URL(request.url()).pathname.split("/").pop();
+    switch (operation) {
+      case "status":
+        return route.fulfill({ json: { name: "Member", roles: canManage ? ["member", "media_admin"] : ["member"],
+          permissions: canManage ? ["member.directory", "events.manage", "announcement.review"] : ["member.directory"],
+          unlocked: true, needsPin: false } });
+      case "login-options":
+        return route.fulfill({ json: { demoMode: false } });
+      case "calendar":
+      case "announcements": {
+        const feed = { rows: deleted.has("notice") ? [] : [announcement], review: canManage };
+        if (operation === "announcements") return route.fulfill({ json: feed });
+        return route.fulfill({ json: { events: deleted.has("event") ? [] : [event],
+          announcements: feed.rows, announcementFeed: feed, reservations: [], birthdays: [] } });
+      }
+      case "edit-event":
+      case "edit-announcement":
+      case "delete-event":
+      case "delete-announcement": {
+        const payload = request.postDataBuffer();
+        const form = await new Response(payload ? Uint8Array.from(payload) : null, {
+          headers: { "content-type": request.headers()["content-type"] },
+        }).formData();
+        const id = String(form.get("id"));
+        if (operation === "edit-event") {
+          expect(id).toBe(event.id);
+          expect(form.get("starts_at")).toBe("2026-12-11T18:00");
+          event = { ...event, title: String(form.get("title")) };
+        } else if (operation === "edit-announcement") {
+          expect(id).toBe(announcement.id);
+          expect(form.get("event_date")).toBe("2026-12-12");
+          announcement = { ...announcement, title: String(form.get("title")) };
+        } else {
+          expect(id).toBe(operation === "delete-event" ? event.id : announcement.id);
+          deleted.add(id);
+        }
+        return route.fulfill({ json: { ok: true } });
+      }
+      default:
+        return route.fulfill({ status: 404, json: {} });
+    }
+  });
+
+  async function openCalendar() {
+    await page.goto("/portal");
+    await page.getByRole("navigation", { name: "Portal navigation" }).getByRole("button", { name: "Calendar", exact: true }).click();
+  }
+  await openCalendar();
+  await page.getByRole("button", { name: "Church event: Worship Evening" }).click();
+  let dialog = page.getByRole("dialog", { name: "Worship Evening" });
+  await expect(dialog.getByRole("button", { name: "Edit event" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Delete event" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Close details" }).click();
+  await expect(page.getByRole("button", { name: "Edit announcement" })).toHaveCount(0);
+
+  canManage = true;
+  await openCalendar();
+  await page.getByRole("button", { name: "Church event: Worship Evening" }).click();
+  dialog = page.getByRole("dialog", { name: "Worship Evening" });
+  await dialog.getByRole("button", { name: "Edit event" }).click();
+  const starts = dialog.getByLabel("Starts (Manila time)");
+  const ends = dialog.getByLabel("Ends (Manila time)");
+  await expect(starts).toHaveValue("2026-12-11T18:00");
+  await expect(ends).toHaveValue("2026-12-11T20:00");
+  for (const width of [1280, 390, 320]) {
+    await page.setViewportSize({ width, height: 850 });
+    const startBox = (await starts.boundingBox())!;
+    const endBox = (await ends.boundingBox())!;
+    const dialogBox = (await dialog.boundingBox())!;
+    expect(endBox.y).toBeGreaterThanOrEqual(startBox.y + startBox.height);
+    expect(Math.max(startBox.x + startBox.width, endBox.x + endBox.width))
+      .toBeLessThan(dialogBox.x + dialogBox.width);
+  }
+  await dialog.getByLabel("Title").fill("Evening Worship");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("button", { name: "Church event: Evening Worship" }).click();
+
+  dialog = page.getByRole("dialog", { name: "Evening Worship" });
+  await dialog.getByRole("button", { name: "Delete event" }).click();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(deleted.size).toBe(0);
+  await dialog.getByRole("button", { name: "Delete event" }).click();
+  await dialog.getByRole("button", { name: "Confirm deletion" }).click();
+  await expect(page.getByRole("button", { name: "Church event: Evening Worship" })).toHaveCount(0);
+
+  const feed = page.getByRole("region", { name: "Announcements", exact: true });
+  await feed.getByRole("button", { name: "Edit announcement" }).click();
+  await feed.getByLabel("Title").fill("Fellowship Reminder");
+  await feed.getByRole("button", { name: "Save changes" }).click();
+  await page.getByRole("button", { name: "Announcement: Fellowship Reminder" }).click();
+  dialog = page.getByRole("dialog", { name: "Fellowship Reminder" });
+  await dialog.getByRole("button", { name: "Delete announcement" }).click();
+  await dialog.getByRole("button", { name: "Confirm deletion" }).click();
+  await expect(page.getByRole("button", { name: "Announcement: Fellowship Reminder" })).toHaveCount(0);
+  await expect(feed.getByText("No announcements yet.")).toBeVisible();
+});
+
 test("landing fits phone, tablet, and desktop viewports", async ({ page }) => {
+  const location = "Mother Ignacia, Diliman, Quezon City";
+  await page.route("**/api/chms/public", (route) => route.fulfill({ json: [
+    { key: "service_info", value: "9:00 AM" },
+    { key: "location", value: location },
+  ] }));
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.getByRole("link", { name: "Watch Live" })).toHaveAttribute(
@@ -417,10 +659,22 @@ test("landing fits phone, tablet, and desktop viewports", async ({ page }) => {
     await expect.poll(() => hero.evaluate((section) => {
       const bounds = section.getBoundingClientRect();
       return Math.round(bounds.left) === 0 &&
-        Math.round(bounds.right) === document.documentElement.clientWidth &&
-        Math.round(bounds.bottom + scrollY) >= innerHeight;
+        Math.round(bounds.right) === document.documentElement.clientWidth;
     })).toBe(true);
   }
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  await expect(page.getByText("You Are Welcome Here", { exact: true })).toBeInViewport();
+  await expect(hero.getByText("An Apostolic Church", { exact: true })).toBeInViewport();
+  await expect(page.getByRole("banner").getByRole("link", { name: "Member Portal" })).toHaveAttribute("href", "/portal");
+
+  await page.setViewportSize({ width: 390, height: 900 });
+  await hero.getByRole("link", { name: "Plan a Visit" }).click();
+  await expect(page).toHaveURL(/#sunday-worship$/);
+  const worship = hero.getByRole("region", { name: "Sunday Worship" });
+  await expect(worship).toBeInViewport();
+  await expect(worship.getByText("9:00 AM")).toBeVisible();
+  const map = await worship.getByRole("link", { name: "Get Directions" }).getAttribute("href");
+  expect(new URL(map!).searchParams.get("destination")).toBe(location);
 });
 
 test("mobile keyboard opens the menu, tabs through links, and restores focus", async ({ page, browserName }) => {

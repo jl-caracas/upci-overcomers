@@ -1,8 +1,9 @@
 "use client";
 
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, type Ref, useEffect, useId, useRef, useState } from "react";
 import { canPublishAnnouncements } from "@/lib/announcements";
 import { MemberFinanceActions } from "./finance";
+import { usePortalLocale, usePortalText } from "./preferences";
 import {
   Action,
   api,
@@ -73,12 +74,74 @@ function CollapsibleForm({
   );
 }
 
+function AnnouncementFields({ row }: { row?: { title: string; event_date?: string | null; content?: string | null } }) {
+  return (
+    <>
+      <div className="form-grid">
+        <Field label="Title" name="title" required maxLength={200} defaultValue={row?.title} />
+        <Field label="Event date" type="date" name="event_date" defaultValue={row?.event_date ?? ""} />
+      </div>
+      <Field label="Announcement">
+        <textarea name="content" required maxLength={4000} defaultValue={row?.content ?? ""} />
+      </Field>
+    </>
+  );
+}
+
+function CalendarRecordMaintenance({ kind, id, onDone, children }: {
+  kind: "announcement" | "event";
+  id: string;
+  onDone: () => void;
+  children: ReactNode;
+}) {
+  const t = usePortalText();
+  const [mode, setMode] = useState<"edit" | "delete" | null>(null);
+  const panelId = useId();
+  const labels = kind === "event" ? {
+    edit: "Edit event", remove: "Delete event", confirm: "Permanently delete this event?",
+  } : {
+    edit: "Edit announcement", remove: "Delete announcement", confirm: "Permanently delete this announcement?",
+  };
+  function finish() {
+    setMode(null);
+    onDone();
+  }
+  return (
+    <div className="stack-sm">
+      <div className="portal-tabs">
+        <button type="button" className="btn btn-outline btn-sm" aria-expanded={mode === "edit"}
+          aria-controls={panelId} onClick={() => setMode(mode === "edit" ? null : "edit")}>{t(labels.edit)}</button>
+        <button type="button" className="btn btn-outline btn-sm" aria-expanded={mode === "delete"}
+          aria-controls={panelId} onClick={() => setMode(mode === "delete" ? null : "delete")}>{t(labels.remove)}</button>
+      </div>
+      <div id={panelId} hidden={!mode} className="stack-sm">
+        {mode === "edit" && (
+          <Action path={`edit-${kind}`} label="Save changes" onDone={finish} reset={false}>
+            <RecordId id={id} />
+            {children}
+          </Action>
+        )}
+        {mode === "delete" && (
+          <Action path={`delete-${kind}`} label="Confirm deletion" onDone={finish}>
+            <RecordId id={id} />
+            <p>{t(labels.confirm)}</p>
+            <div>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setMode(null)}>{t("Cancel")}</button>
+            </div>
+          </Action>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // Show church announcements and give authorized staff a way to review or publish them.
 function Announcements({
   data,
   refresh,
   status,
 }: Update & { data: { rows: Announcement[]; review: boolean } }) {
+  const t = usePortalText();
   const publish = canPublishAnnouncements(status);
   return (
     <div className="stack">
@@ -96,13 +159,7 @@ function Announcements({
               label={publish ? "Publish announcement" : "Submit for review"}
               onDone={refresh}
             >
-              <div className="form-grid">
-                <Field label="Title" name="title" required maxLength={200} />
-                <Field label="Event date" type="date" name="event_date" />
-              </div>
-              <Field label="Announcement">
-                <textarea name="content" required maxLength={4000} />
-              </Field>
+              <AnnouncementFields />
             </Action>
           </CollapsibleForm>
         )}
@@ -117,6 +174,11 @@ function Announcements({
                 <p className="preserve-lines">{row.content}</p>
                 {row.event_date && (
                   <small className="muted">{dateLabel(row.event_date)}</small>
+                )}
+                {publish && data.review && (
+                  <CalendarRecordMaintenance kind="announcement" id={row.id} onDone={refresh}>
+                    <AnnouncementFields row={row} />
+                  </CalendarRecordMaintenance>
                 )}
                 {row.status === "pending" && data.review && (
                   <Action
@@ -140,7 +202,7 @@ function Announcements({
             ))}
           </ScrollRegion>
         ) : (
-          <p className="muted">No announcements yet.</p>
+          <p className="muted">{t("No announcements yet.")}</p>
         )}
       </Card>
     </div>
@@ -152,6 +214,7 @@ export function Reservations({
   data,
   refresh,
 }: Update & { data: { rows: Booking[]; review: boolean; request: boolean } }) {
+  const t = usePortalText();
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [startTime, setStartTime] = useState("");
@@ -254,26 +317,28 @@ export function Reservations({
             ))}
           </ScrollRegion>
         ) : (
-          <p className="muted">No building reservations yet.</p>
+          <p className="muted">{t("No building reservations yet.")}</p>
         )}
       </Card>
     </div>
   );
 }
 
-function DateRange() {
+function DateRange({ start, end }: { start: string; end?: string }) {
   return (
-    <div className="form-grid">
+    <div className="form-grid calendar-date-range">
       <Field
         label="Starts (Manila time)"
         name="starts_at"
         type="datetime-local"
+        defaultValue={start}
         required
       />
       <Field
         label="Ends (Manila time)"
         name="ends_at"
         type="datetime-local"
+        defaultValue={end}
       />
     </div>
   );
@@ -297,6 +362,27 @@ type CalendarItem = CalendarRow & {
   kind: keyof typeof calendarKinds;
   description?: string | null;
 };
+
+const manilaDateTime = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Asia/Manila", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+function eventTimeField(value?: string | null) {
+  return value ? manilaDateTime.format(new Date(value)).replace(" ", "T") : "";
+}
+
+function EventFields({ date, item, titleRef }: { date?: string; item?: CalendarItem; titleRef?: Ref<HTMLInputElement> }) {
+  return (
+    <>
+      <Field ref={titleRef} label="Title" name="title" required maxLength={200} defaultValue={item?.title} />
+      <Field label="Description">
+        <textarea name="description" maxLength={3000} defaultValue={item?.description ?? ""} />
+      </Field>
+      <DateRange start={date ? date + "T09:00" : eventTimeField(item?.starts_at)} end={eventTimeField(item?.ends_at)} />
+    </>
+  );
+}
 
 type CalendarSchedule = {
   events: (CalendarRow & { description: string | null })[];
@@ -360,11 +446,14 @@ function calendarItems(data: CalendarSchedule, year: string, month: number) {
   return { byDay, items };
 }
 
-function CalendarToolbar({ month, year, onChange }: {
+function CalendarToolbar({ month, year, onChange, action }: {
   month: number;
   year: string;
   onChange: (month: number, year: string) => void;
+  action?: ReactNode;
 }) {
+  const t = usePortalText();
+  const locale = usePortalLocale();
   function shiftMonth(delta: number) {
     const next = new Date(Date.UTC(Number(year), month - 1 + delta, 1));
     onChange(next.getUTCMonth() + 1, String(next.getUTCFullYear()));
@@ -372,14 +461,17 @@ function CalendarToolbar({ month, year, onChange }: {
   return (
     <div className="calendar-toolbar">
       <div className="date-controls">
-        <button className="icon-btn" type="button" onClick={() => shiftMonth(-1)} disabled={year === "2000" && month === 1} aria-label="Previous month">←</button>
-        <strong>{months[month - 1]} {year}</strong>
-        <button className="icon-btn" type="button" onClick={() => shiftMonth(1)} disabled={year === "2099" && month === 12} aria-label="Next month">→</button>
+        <button className="icon-btn" type="button" onClick={() => shiftMonth(-1)} disabled={year === "2000" && month === 1} aria-label={t("Previous month")}>←</button>
+        <strong>{new Intl.DateTimeFormat(locale, { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2000, month - 1, 1)))} {year}</strong>
+        <button className="icon-btn" type="button" onClick={() => shiftMonth(1)} disabled={year === "2099" && month === 12} aria-label={t("Next month")}>→</button>
       </div>
-      <button className="btn btn-outline btn-sm" type="button" onClick={() => {
-        const today = localDate();
-        onChange(Number(today.slice(5, 7)), today.slice(0, 4));
-      }}>Today</button>
+      <div className="calendar-toolbar-actions">
+        <button className="btn btn-outline btn-sm" type="button" onClick={() => {
+          const today = localDate();
+          onChange(Number(today.slice(5, 7)), today.slice(0, 4));
+        }}>{t("Today")}</button>
+        {action}
+      </div>
     </div>
   );
 }
@@ -389,6 +481,7 @@ function BookingCalendar({ selected, onSelect, revision }: {
   onSelect?: (date: string) => void;
   revision: number;
 }) {
+  const t = usePortalText();
   const today = localDate();
   const [monthKey, setMonthKey] = useState(today.slice(0, 7));
   const [inspected, setInspected] = useState(today);
@@ -424,7 +517,7 @@ function BookingCalendar({ selected, onSelect, revision }: {
       <CalendarToolbar month={month} year={year} onChange={(nextMonth, nextYear) => {
         setMonthKey(nextYear + "-" + String(nextMonth).padStart(2, "0"));
       }} />
-      {onSelect && <p className="muted small">Select a day to check its schedule and fill the request dates.</p>}
+      {onSelect && <p className="muted small">{t("Select a day to check its schedule and fill the request dates.")}</p>}
       <div className="booking-calendar-layout">
         <div className="stack-sm">
           <div className="calendar-grid">
@@ -435,7 +528,7 @@ function BookingCalendar({ selected, onSelect, revision }: {
               const items = schedule?.get(day) ?? [];
               const booked = items.some((item) => item.kind === "reservation");
               const hasEvents = items.some((item) => item.kind !== "reservation");
-              const indicators = [booked && "Approved bookings", hasEvents && "Church events or announcements"].filter(Boolean);
+              const indicators = [booked && t("Approved bookings"), hasEvents && t("Church events or announcements")].filter(Boolean);
               return (
                 <button type="button" key={index} className="cal-day booking-day"
                   aria-label={[dateLabel(dayDate), ...indicators].join(", ")}
@@ -456,8 +549,8 @@ function BookingCalendar({ selected, onSelect, revision }: {
             })}
           </div>
           <div className="calendar-legend booking-legend">
-            <span><i className="legend-dot reservation" /> Approved bookings</span>
-            <span><i className="legend-dot event" /> Events and announcements</span>
+            <span><i className="legend-dot reservation" /> {t("Approved bookings")}</span>
+            <span><i className="legend-dot event" /> {t("Events and announcements")}</span>
           </div>
         </div>
         <div className="booking-day-details stack-sm" aria-live="polite">
@@ -465,16 +558,16 @@ function BookingCalendar({ selected, onSelect, revision }: {
           {current && "error" in current ? (
             <>
               <p className="form-error" role="alert">{current.error}</p>
-              <div><button className="btn btn-outline" type="button" onClick={() => setAttempt(attempt + 1)}>Try again</button></div>
+              <div><button className="btn btn-outline" type="button" onClick={() => setAttempt(attempt + 1)}>{t("Try again")}</button></div>
             </>
           ) : !schedule ? (
-            <p className="muted" role="status">Loading availability…</p>
+            <p className="muted" role="status">{t("Loading availability…")}</p>
           ) : entries.length ? (
             <ul className="booking-day-entries stack-sm">
               {entries.map((item) => (
                 <li key={item.kind + ":" + item.id}>
                   <strong>{item.title}</strong>
-                  <small className="muted">{calendarKinds[item.kind]}</small>
+                  <small className="muted">{t(calendarKinds[item.kind])}</small>
                   {item.starts_at && (
                     <small>
                       {dateLabel(item.starts_at)}{item.ends_at && " to " + dateLabel(item.ends_at)} (Manila time)
@@ -484,7 +577,7 @@ function BookingCalendar({ selected, onSelect, revision }: {
               ))}
             </ul>
           ) : (
-            <p className="muted">No approved bookings or church activities are listed for this date.</p>
+            <p className="muted">{t("No approved bookings or church activities are listed for this date.")}</p>
           )}
         </div>
       </div>
@@ -518,14 +611,28 @@ export function Calendar({
   setYear: (value: string) => void;
   focusAnnouncements: boolean;
 }) {
+  const t = usePortalText();
   const dialog = useRef<HTMLDialogElement>(null);
+  const eventDialog = useRef<HTMLDialogElement>(null);
+  const eventTitleInput = useRef<HTMLInputElement>(null);
   const announcementSection = useRef<HTMLElement>(null);
   const dialogTitle = useId();
+  const eventDialogTitle = useId();
   const [details, setDetails] = useState<{ title: string; items: CalendarItem[] } | null>(null);
+  const [eventDate, setEventDate] = useState<string | null>(null);
+  const [eventSaved, setEventSaved] = useState(false);
+  const canManageEvents = status.permissions.includes("events.manage");
 
   useEffect(() => {
     if (details && !dialog.current?.open) dialog.current?.showModal();
   }, [details]);
+
+  useEffect(() => {
+    if (eventDate && eventDialog.current && !eventDialog.current.open) {
+      eventDialog.current.showModal();
+      eventTitleInput.current?.focus();
+    }
+  }, [eventDate]);
 
   useEffect(() => {
     if (focusAnnouncements) {
@@ -545,39 +652,52 @@ export function Calendar({
     birthdaysByDay.set(birth_day, names);
   }
   const today = localDate();
-  const isToday = (day: number) => today === `${monthPrefix}-${String(day).padStart(2, "0")}`;
+  function addEvent(date: string) {
+    setEventSaved(false);
+    setEventDate(date);
+  }
+  function refreshFromDetails() {
+    dialog.current?.close();
+    refresh();
+  }
   return (
     <div className="stack church-calendar">
-      {status.permissions.includes("events.manage") && (
-        <div className="calendar-event-editor stack">
-          <CollapsibleForm openLabel="Add event" closeLabel="Hide event form">
-            <Card title="Create church event">
-              <Action path="create-event" label="Save event" onDone={refresh}>
-                <Field label="Title" name="title" required maxLength={200} />
-                <Field label="Description" name="description" maxLength={3000} />
-                <DateRange />
-              </Action>
-            </Card>
-          </CollapsibleForm>
-        </div>
-      )}
       <div className="calendar-layout">
         <Card title="Church calendar">
-          <CalendarToolbar month={month} year={year} onChange={(nextMonth, nextYear) => {
-            setMonth(nextMonth);
-            setYear(nextYear);
-          }} />
+          <CalendarToolbar
+            month={month}
+            year={year}
+            onChange={(nextMonth, nextYear) => {
+              setMonth(nextMonth);
+              setYear(nextYear);
+            }}
+            action={canManageEvents && (
+              <button className="btn btn-dark btn-sm" type="button" aria-haspopup="dialog"
+                onClick={() => addEvent(today.startsWith(monthPrefix) ? today : monthPrefix + "-01")}>
+                <span aria-hidden="true">+</span> {t("Add event")}
+              </button>
+            )}
+          />
+          {eventSaved && <p className="form-message" role="status">{t("Event saved.")}</p>}
           <div className="calendar-grid">
             {calendarWeekdays.map((day) => <div className="cal-head" key={day}>{day}</div>)}
             {cells.map((day, index) => {
+              const date = day ? `${monthPrefix}-${String(day).padStart(2, "0")}` : null;
               const dayItems = day ? byDay.get(day) ?? [] : [];
               const birthdayNames = day ? birthdaysByDay.get(day) ?? [] : [];
               return (
-                <div className={`cal-day${day && isToday(day) ? " today" : ""}${!day ? " muted" : ""}`} key={`${year}-${month}-${index}`}>
-                  {day && (
+                <div className={`cal-day${date === today ? " today" : ""}${!date ? " muted" : canManageEvents ? " cal-day-selectable" : ""}`} key={`${year}-${month}-${index}`}>
+                  {date && (
                     <>
                       <div className="cal-day-heading">
-                        <span className="cal-num">{day}</span>
+                        {canManageEvents ? (
+                          <button type="button" className="cal-num cal-create-day" aria-haspopup="dialog"
+                            aria-current={date === today ? "date" : undefined}
+                            aria-label={`${t("Add event on")} ${dateLabel(date)}`}
+                            onClick={() => addEvent(date)}>
+                            {day}<span aria-hidden="true">+</span>
+                          </button>
+                        ) : <span className="cal-num">{day}</span>}
                         {birthdayNames.length > 0 && (
                           <details className="cal-birthdays">
                             <summary title={birthdayNames.join(", ")} aria-label={`Birthdays on ${months[month - 1]} ${day}: ${birthdayNames.length}`}>
@@ -599,7 +719,7 @@ export function Calendar({
                           className={`cal-event ${item.kind}`}
                           key={`${item.kind}-${item.id}`}
                           title={item.title}
-                          aria-label={`${calendarKinds[item.kind]}: ${item.title}`}
+                          aria-label={`${t(calendarKinds[item.kind])}: ${item.title}`}
                           aria-haspopup="dialog"
                           onClick={() => setDetails({ title: item.title, items: [item] })}
                         >
@@ -626,17 +746,43 @@ export function Calendar({
             })}
           </div>
           <div className="calendar-legend">
-            <span><i className="legend-dot event" /> Church events</span>
-            <span><i className="legend-dot reservation" /> Reservations</span>
-            <span><i className="legend-dot announcement" /> Announcements</span>
-            <span><i className="legend-dot birthday" /> Birthdays</span>
+            <span><i className="legend-dot event" /> {t("Church events")}</span>
+            <span><i className="legend-dot reservation" /> {t("Reservations")}</span>
+            <span><i className="legend-dot announcement" /> {t("Announcements")}</span>
+            <span><i className="legend-dot birthday" /> {t("Birthdays")}</span>
           </div>
-          {!items.length && !birthdaysByDay.size && <p className="empty">No scheduled activities for this month yet.</p>}
+          {!items.length && !birthdaysByDay.size && <p className="empty">{t("No scheduled activities for this month yet.")}</p>}
         </Card>
-        <section ref={announcementSection} className="calendar-announcements" tabIndex={-1} aria-label="Announcements">
+        <section ref={announcementSection} className="calendar-announcements" tabIndex={-1} aria-label={t("Announcements")}>
           <Announcements data={data.announcementFeed} refresh={refresh} status={status} />
         </section>
       </div>
+      {canManageEvents && (
+        <dialog className="modal portal-details calendar-event-dialog" ref={eventDialog}
+          aria-labelledby={eventDialogTitle} onClose={() => setEventDate(null)}>
+          <div className="modal-header">
+            <h2 id={eventDialogTitle} className="modal-title">{t("Create church event")}</h2>
+            <button type="button" className="modal-close" aria-label={t("Close")} onClick={() => eventDialog.current?.close()}>×</button>
+          </div>
+          <div className="modal-body">
+            {eventDate && (
+              <Action key={eventDate} path="create-event" label="Save event" reset={false} onDone={(form) => {
+                const start = String(new FormData(form).get("starts_at"));
+                const startYear = start.slice(0, 4);
+                if (startYear >= "2000" && startYear <= "2099") {
+                  setMonth(Number(start.slice(5, 7)));
+                  setYear(startYear);
+                }
+                eventDialog.current?.close();
+                setEventSaved(true);
+                refresh();
+              }}>
+                <EventFields date={eventDate} titleRef={eventTitleInput} />
+              </Action>
+            )}
+          </div>
+        </dialog>
+      )}
       <dialog
         className="modal portal-details"
         ref={dialog}
@@ -647,18 +793,28 @@ export function Calendar({
         }}
       >
         <div className="modal-header">
-          <h2 id={dialogTitle} className="modal-title">{details?.title ?? "Calendar details"}</h2>
-          <button type="button" className="modal-close" aria-label="Close details" onClick={() => dialog.current?.close()}>×</button>
+          <h2 id={dialogTitle} className="modal-title">{details?.title ?? t("Calendar details")}</h2>
+          <button type="button" className="modal-close" aria-label={t("Close details")} onClick={() => dialog.current?.close()}>×</button>
         </div>
         <div className="modal-body stack">
           {details?.items.map((item) => (
             <article className="calendar-detail-item stack-sm" key={`${item.kind}-${item.id}`}>
               {details.items.length > 1 || details.title !== item.title ? <h3>{item.title}</h3> : null}
-              <p className="muted">{calendarKinds[item.kind]}</p>
+              <p className="muted">{t(calendarKinds[item.kind])}</p>
               {item.starts_at && <p><strong>Starts</strong> <time dateTime={item.starts_at}>{dateLabel(item.starts_at)}</time> (Manila time)</p>}
               {item.ends_at && <p><strong>Ends</strong> <time dateTime={item.ends_at}>{dateLabel(item.ends_at)}</time> (Manila time)</p>}
               {item.event_date && <p><strong>Date</strong> <time dateTime={item.event_date}>{dateLabel(item.event_date)}</time></p>}
               {item.description?.trim() && <p className="preserve-lines">{item.description}</p>}
+              {item.kind === "event" && canManageEvents && (
+                <CalendarRecordMaintenance kind="event" id={item.id} onDone={refreshFromDetails}>
+                  <EventFields item={item} />
+                </CalendarRecordMaintenance>
+              )}
+              {item.kind === "announcement" && canPublishAnnouncements(status) && (
+                <CalendarRecordMaintenance kind="announcement" id={item.id} onDone={refreshFromDetails}>
+                  <AnnouncementFields row={{ ...item, content: item.description }} />
+                </CalendarRecordMaintenance>
+              )}
             </article>
           ))}
         </div>
@@ -714,6 +870,7 @@ export function Directory({
   setFilters: (value: DirectoryFilters) => void;
   loading: boolean;
 }) {
+  const t = usePortalText();
   const [selected, setSelected] = useState<DirectoryMember | null>(null);
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState("");
@@ -780,15 +937,15 @@ export function Directory({
           placeholder="All members"
           required={false}
           defaultValue={filters.weekday}
-          options={[["assigned", "Any assigned day"], ...days.map((day, index): [string, string] => [String(index), day])]}
+          options={[["assigned", t("Any assigned day")], ...days.map((day, index): [string, string] => [String(index), day])]}
           onChange={(value) => changeFilter("weekday", value)}
         />
       </div>
       {loading ? (
-        <p className="muted" role="status">Finding members…</p>
+        <p className="muted" role="status">{t("Finding members…")}</p>
       ) : (
         <>
-          <p className="muted small" role="status">{data.people.length} members shown</p>
+          <p className="muted small" role="status">{data.people.length} {t("members shown")}</p>
           {data.people.length ? (
             <ScrollRegion key={page} label="Member search results" className="member-grid">
               {data.people.map((row) => (
@@ -796,7 +953,7 @@ export function Directory({
                   className="member-card"
                   key={row.id}
                   type="button"
-                  aria-label={`View ${person(row)}`}
+                  aria-label={`${t("View")} ${person(row)}`}
                   aria-haspopup="dialog"
                   onClick={() => {
                     setNotice("");
@@ -806,7 +963,7 @@ export function Directory({
                   <span className="avatar member-avatar" aria-hidden="true">{row.first_name[0]}{row.last_name[0]}</span>
                   <span className="member-card-body">
                     <strong>{person(row)}</strong>
-                    <span>{row.families[0] || row.departments[0]?.name || "Connected member"}</span>
+                    <span>{row.families[0] || row.departments[0]?.name || t("Connected member")}</span>
                     <span className="member-tags">
                       {row.prayerDays.map((day) => <em key={day}>{days[day]} prayer</em>)}
                       {row.ministries.slice(0, 2).map(({ name }) => <em key={name}>{name}</em>)}
@@ -817,7 +974,7 @@ export function Directory({
               ))}
             </ScrollRegion>
           ) : (
-            <p className="empty">No members match these filters.</p>
+            <p className="empty">{t("No members match these filters.")}</p>
           )}
         </>
       )}
@@ -825,7 +982,7 @@ export function Directory({
         <button className="btn btn-outline" type="button" disabled={loading || page <= 1} onClick={() => setPage(page - 1)}>
           Previous
         </button>
-        <span className="muted">Page {page}</span>
+        <span className="muted">{t("Page")} {page}</span>
         <button className="btn btn-outline" type="button" disabled={loading || !data.hasNext} onClick={() => setPage(page + 1)}>
           Next
         </button>
@@ -846,15 +1003,15 @@ export function Directory({
       >
         <div className="modal-header">
           <h2 className="modal-title" id={dialogTitle}>
-            {selected ? (isEditing ? "Edit " : "") + person(selected) : "Member profile"}
+            {selected ? (isEditing ? "Edit " : "") + person(selected) : t("Member profile")}
           </h2>
           <div className="member-profile-actions">
             {canEdit && selected && (
               <button className="btn btn-outline" type="button" onClick={() => setEditing(!editing)}>
-                {isEditing ? "Cancel" : "Edit member"}
+                {t(isEditing ? "Cancel" : "Edit member")}
               </button>
             )}
-            <button className="modal-close" type="button" aria-label="Close profile" onClick={() => dialog.current?.close()}>×</button>
+            <button className="modal-close" type="button" aria-label={t("Close profile")} onClick={() => dialog.current?.close()}>×</button>
           </div>
         </div>
         <div className="modal-body stack">
@@ -872,7 +1029,7 @@ export function Directory({
             <dl className="member-profile">
               {profile.map(([label, value]) => (
                 <div key={label}>
-                  <dt>{label}</dt>
+                  <dt>{t(label)}</dt>
                   <dd>{value || "—"}</dd>
                 </div>
               ))}
@@ -906,6 +1063,7 @@ export function Notifications({
   data: NotificationInbox;
   refresh: () => void;
 }) {
+  const t = usePortalText();
   return (
     <Card title="Activity inbox">
       {data.rows.length ? (
@@ -932,7 +1090,7 @@ export function Notifications({
           </article>
         ))
       ) : (
-        <p className="muted">No notifications yet.</p>
+        <p className="muted">{t("No notifications yet.")}</p>
       )}
     </Card>
   );
@@ -990,6 +1148,7 @@ function DirectoryMemberEditor({
   id: string;
   onSaved: (stillEditing: boolean) => void;
 }) {
+  const t = usePortalText();
   const [member, setMember] = useState<MemberRecord>();
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -1015,12 +1174,12 @@ function DirectoryMemberEditor({
           <button className="btn btn-outline" type="button" onClick={() => {
             setError("");
             setAttempt(attempt + 1);
-          }}>Try again</button>
+          }}>{t("Try again")}</button>
         </div>
       </div>
     );
   }
-  if (!member) return <p role="status" className="muted">Loading member record…</p>;
+  if (!member) return <p role="status" className="muted">{t("Loading member record…")}</p>;
 
   return (
     <div ref={editor}>

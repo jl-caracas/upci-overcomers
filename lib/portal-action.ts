@@ -93,6 +93,21 @@ function updated<T>(row: T | null) {
   return row;
 }
 
+function announcementFields(input: FormData) {
+  return {
+    title: note(input, "title"),
+    content: note(input, "content", 4000),
+    event_date: date(input, "event_date", false),
+  };
+}
+
+function eventFields(input: FormData) {
+  const starts_at = churchTime(input, "starts_at")!;
+  const ends_at = churchTime(input, "ends_at", false);
+  if (ends_at && ends_at <= starts_at) throw new RequestError("The event must end after it starts.");
+  return { title: note(input, "title"), description: note(input, "description", 3000, false), starts_at, ends_at };
+}
+
 // Handle submitted forms. Each action checks permissions and validates its inputs before changing records.
 export async function portalAction(
   user: Identity,
@@ -102,20 +117,43 @@ export async function portalAction(
   const { db, id, member } = user;
   const when = new Date().toISOString();
   switch (action) {
+    case "save-profile": {
+      requirePermission(user, "member.read_self");
+      requirePermission(user, "member.edit_basic");
+      const email = note(input, "email", 254, false);
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new RequestError("Enter a valid contact email address.");
+      }
+      updated(result(await db.from("members").update({
+        email: email || null,
+        contact: note(input, "contact", 50, false) || null,
+        address: note(input, "address", 500, false) || null,
+      }).eq("id", member.id).eq("status", "active").select("id").maybeSingle()));
+      return;
+    }
     case "submit-announcement": {
       requirePermission(user, "announcement.submit");
       const publish = canPublishAnnouncements(user);
       result(
         await db.from("announcements").insert({
-          title: note(input, "title"),
-          content: note(input, "content", 4000),
-          event_date: date(input, "event_date", false),
+          ...announcementFields(input),
           submitted_by_member_id: member.id,
           status: publish ? "published" : "pending",
           published_at: publish ? when : null,
           decided_by: publish ? id : null,
         }),
       );
+      return;
+    }
+    case "edit-announcement":
+    case "delete-announcement": {
+      if (!canPublishAnnouncements(user)) {
+        throw new RequestError("Only Media Administrators can manage announcements.", 403, "permission_denied");
+      }
+      const announcementId = selection(input, "id");
+      const table = db.from("announcements");
+      const change = action === "edit-announcement" ? table.update(announcementFields(input)) : table.delete();
+      updated(result(await change.eq("id", announcementId).select("id").maybeSingle()));
       return;
     }
     case "review-announcement": {
@@ -148,15 +186,22 @@ export async function portalAction(
       result(
         await db
           .from("events")
-          .insert({
-            title: note(input, "title"),
-            description: note(input, "description", 3000, false),
-            starts_at: churchTime(input, "starts_at"),
-            ends_at: churchTime(input, "ends_at", false),
-            created_by: id,
-          }),
+          .insert({ ...eventFields(input), created_by: id }),
       );
       return;
+    case "edit-event":
+    case "delete-event": {
+      requirePermission(user, "events.manage");
+      const eventId = selection(input, "id");
+      const table = db.from("events");
+      const change = action === "edit-event" ? table.update(eventFields(input)) : table.delete();
+      const response = await change.eq("id", eventId).select("id").maybeSingle();
+      if (action === "delete-event" && ["23001", "23503"].includes(response.error?.code ?? "")) {
+        throw new RequestError("An event collection is linked to this event. The event can still be edited.", 409);
+      }
+      updated(result(response));
+      return;
+    }
     case "request-reservation":
       requirePermission(user, "reservation.request");
       result(

@@ -4,6 +4,7 @@ import { type CSSProperties, useState } from "react";
 import { givingCategories, givingPeriodKey, givingTrend, monthLabel, type GivingDay, type GivingInterval } from "@/lib/giving-analytics";
 import { type GivingData } from "./finance";
 import { peso } from "./ui";
+import { usePortalText } from "./preferences";
 import styles from "./giving-dashboard.module.css";
 
 const intervals = ["weekly", "monthly", "quarterly", "yearly"] as const;
@@ -46,11 +47,12 @@ function exportGiving(periods: ReturnType<typeof givingTrend>, scope: string, in
 }
 
 function Stat({ label, value, detail, primary }: { label: string; value: string; detail: string; primary?: boolean }) {
+  const t = usePortalText();
   return (
     <div className={styles.stat} data-primary={primary}>
-      <p>{label}</p>
+      <p>{t(label)}</p>
       <strong>{value}</strong>
-      <small>{detail}</small>
+      <small>{t(detail)}</small>
     </div>
   );
 }
@@ -60,6 +62,7 @@ function PledgeProgress({ pledges, today, openGiving }: {
   today: string;
   openGiving: () => void;
 }) {
+  const t = usePortalText();
   const month = today.slice(0, 7);
   const remaining = pledges.filter((pledge) => Number(pledge.remaining_cents) > 0);
   const schedule = [...remaining].sort((left, right) => left.due_month.localeCompare(right.due_month));
@@ -71,49 +74,50 @@ function PledgeProgress({ pledges, today, openGiving }: {
   return (
     <section className={styles.panel} aria-labelledby="pledge-progress">
       <header className={styles.panelHeader}>
-        <div><h2 id="pledge-progress">Pledge progress</h2><p>All scheduled installments</p></div>
+        <div><h2 id="pledge-progress">{t("Pledge progress")}</h2><p>{t("All scheduled installments")}</p></div>
       </header>
       {pledges.length ? (
         <>
           <div className={styles.ring} style={{ "--progress": `${progress * 100}%` } as CSSProperties}>
-            <div><strong>{percent.format(progress)}</strong><span>Fulfilled</span></div>
+            <div><strong>{percent.format(progress)}</strong><span>{t("Fulfilled")}</span></div>
           </div>
           <dl className={styles.pledgeNumbers}>
-            <div><dt>Applied</dt><dd>{peso(applied)}</dd></div>
-            <div><dt>Scheduled</dt><dd>{peso(target)}</dd></div>
-            <div><dt>Remaining</dt><dd>{peso(balance)}</dd></div>
+            <div><dt>{t("Applied")}</dt><dd>{peso(applied)}</dd></div>
+            <div><dt>{t("Scheduled")}</dt><dd>{peso(target)}</dd></div>
+            <div><dt>{t("Remaining")}</dt><dd>{peso(balance)}</dd></div>
           </dl>
           <div className={styles.pledgeFooter}>
             {overdue.length > 0 ? (
               <p><strong>{peso(overdue.reduce((sum, row) => sum + Number(row.remaining_cents), 0))} overdue</strong><span>{overdue.length} {overdue.length === 1 ? "installment" : "installments"}</span></p>
             ) : schedule.length > 0 ? (
               <p><strong>{peso(schedule[0].remaining_cents)} next due</strong><span>{monthLabel(schedule[0].due_month)} · {schedule[0].title}</span></p>
-            ) : <p><strong>All installments fulfilled</strong></p>}
-            <button className="btn btn-outline btn-sm" type="button" onClick={openGiving}>View schedule</button>
+            ) : <p><strong>{t("All installments fulfilled")}</strong></p>}
+            <button className="btn btn-outline btn-sm" type="button" onClick={openGiving}>{t("View schedule")}</button>
           </div>
         </>
-      ) : <p className={styles.empty}>You don’t have any scheduled pledges yet.</p>}
+      ) : <p className={styles.empty}>{t("You don’t have any scheduled pledges yet.")}</p>}
     </section>
   );
 }
 
 function CategoryBreakdown({ days, period }: { days: GivingDay[]; period: string }) {
+  const t = usePortalText();
   const { total, categories } = categoryTotals(days);
   return (
     <section className={styles.panel} aria-labelledby="giving-breakdown">
       <header className={styles.panelHeader}>
-        <div><h2 id="giving-breakdown">Giving breakdown</h2><p>{period} · Share of verified giving</p></div>
+        <div><h2 id="giving-breakdown">{t("Giving breakdown")}</h2><p>{period} · {t("Share of verified giving")}</p></div>
       </header>
       {total > 0 ? (
         <ul className={styles.categories}>
           {categories.filter(({ amount }) => amount > 0).map(({ label, amount }) => (
             <li key={label}>
-              <div className={styles.categoryLabel}><span>{label}</span><strong>{peso(amount)}</strong><small>{percent.format(amount / total)}</small></div>
+              <div className={styles.categoryLabel}><span>{t(label)}</span><strong>{peso(amount)}</strong><small>{percent.format(amount / total)}</small></div>
               <div className={styles.categoryTrack} aria-hidden="true"><span style={{ width: `${amount / total * 100}%` }} /></div>
             </li>
           ))}
         </ul>
-      ) : <p className={styles.empty}>No verified giving in this period.</p>}
+      ) : <p className={styles.empty}>{t("No verified giving in this period.")}</p>}
     </section>
   );
 }
@@ -129,6 +133,7 @@ export function GivingDashboard({ today, personal, church, canGive, canReport, c
   retry: () => void;
   openGiving: () => void;
 }) {
+  const t = usePortalText();
   const [preferredScope, setScope] = useState<"personal" | "church">("personal");
   const [interval, setInterval] = useState<GivingInterval>("monthly");
   const [selected, setSelected] = useState("");
@@ -138,27 +143,27 @@ export function GivingDashboard({ today, personal, church, canGive, canReport, c
   const actionableReceipt = canUpload && personal?.rows.some(({ status }) => status === "pending_receipt" || status === "rejected");
 
   return (
-    <section className={styles.dashboard} aria-label="Giving and pledge analytics">
+    <section className={styles.dashboard} aria-label={t("Giving and pledge analytics")}>
       <div className={styles.toolbar}>
         {canGive && canReport ? (
-          <div className="liquid-segments" role="group" aria-label="Giving scope">
-            <button type="button" aria-pressed={personalView} onClick={() => { setScope("personal"); setSelected(""); }}>My giving</button>
-            <button type="button" aria-pressed={!personalView} onClick={() => { setScope("church"); setSelected(""); }}>Church giving</button>
+          <div className="liquid-segments" role="group" aria-label={t("Giving scope")}>
+            <button type="button" aria-pressed={personalView} onClick={() => { setScope("personal"); setSelected(""); }}>{t("My giving")}</button>
+            <button type="button" aria-pressed={!personalView} onClick={() => { setScope("church"); setSelected(""); }}>{t("Church giving")}</button>
           </div>
-        ) : <h2>{personalView ? "My giving" : "Church giving"}</h2>}
+        ) : <h2>{t(personalView ? "My giving" : "Church giving")}</h2>}
         <div className={styles.toolbarActions}>
-          {personalView && canGive && <button className="btn btn-outline" type="button" onClick={openGiving}>Giving details</button>}
+          {personalView && canGive && <button className="btn btn-outline" type="button" onClick={openGiving}>{t("Giving details")}</button>}
           {days && <button className="btn btn-dark" type="button" onClick={() => exportGiving(givingTrend(days, today, interval), scope, interval)}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4" /></svg>
-            Export CSV
+            {t("Export CSV")}
           </button>}
         </div>
       </div>
-      {personalView && actionableReceipt && <div className="notice"><span>A GCash transaction needs a receipt.</span><button className="btn btn-outline btn-sm" type="button" onClick={openGiving}>View transactions</button></div>}
+      {personalView && actionableReceipt && <div className="notice"><span>{t("A GCash transaction needs a receipt.")}</span><button className="btn btn-outline btn-sm" type="button" onClick={openGiving}>{t("View transactions")}</button></div>}
       {days === null ? (
-        <div className={styles.panel}><p role="status">Giving analytics are temporarily unavailable.</p><button className="btn btn-outline btn-sm" type="button" onClick={retry}>Try again</button></div>
+        <div className={styles.panel}><p role="status">{t("Giving analytics are temporarily unavailable.")}</p><button className="btn btn-outline btn-sm" type="button" onClick={retry}>{t("Try again")}</button></div>
       ) : days === undefined ? (
-        <div className={styles.panel}><p role="status">Loading giving analytics…</p></div>
+        <div className={styles.panel}><p role="status">{t("Loading giving analytics…")}</p></div>
       ) : (
         <GivingFigures
           days={days}
@@ -185,6 +190,7 @@ function GivingFigures({ days, today, interval, selected, select, changeInterval
   pledges?: GivingData["balances"]["pledges"];
   openGiving: () => void;
 }) {
+  const t = usePortalText();
   const periods = givingTrend(days, today, interval);
   const current = periods[periods.length - 1];
   const previous = periods[periods.length - 2];
@@ -206,7 +212,7 @@ function GivingFigures({ days, today, interval, selected, select, changeInterval
 
   return (
     <>
-      <div className={styles.stats} aria-label="Giving key figures">
+      <div className={styles.stats} aria-label={t("Giving key figures")}>
         <Stat label="Verified giving" value={peso(current.amount)} detail={`${current.label} to date`} primary />
         <Stat label="Pledge contributions" value={peso(pledgeGiving)} detail="Regular and special pledges · Period to date" />
         <Stat label="Year-to-date giving" value={peso(ytd)} detail={`Verified giving in ${today.slice(0, 4)}`} />
@@ -215,9 +221,9 @@ function GivingFigures({ days, today, interval, selected, select, changeInterval
       <div className={styles.analysisGrid}>
         <section className={styles.panel} aria-labelledby="giving-trend">
           <header className={styles.panelHeader}>
-            <div><h2 id="giving-trend">Giving trend</h2><p>Verified contributions over time</p></div>
-            <div className="liquid-segments" role="group" aria-label="Giving period">
-              {intervals.map((value) => <button key={value} type="button" aria-pressed={interval === value} onClick={() => changeInterval(value)}>{value}</button>)}
+            <div><h2 id="giving-trend">{t("Giving trend")}</h2><p>{t("Verified contributions over time")}</p></div>
+            <div className="liquid-segments" role="group" aria-label={t("Giving period")}>
+              {intervals.map((value) => <button key={value} type="button" aria-pressed={interval === value} onClick={() => changeInterval(value)}>{t(value)}</button>)}
             </div>
           </header>
           <div className={styles.chartSummary} aria-live="polite">
@@ -228,7 +234,7 @@ function GivingFigures({ days, today, interval, selected, select, changeInterval
             <div className={styles.chart}>
               <div className={styles.chartScale} aria-hidden="true">{[4, 3, 2, 1, 0].map((level) => <span key={level}>{shortPeso.format(step * level / 100)}</span>)}</div>
               <div className={styles.chartBody} style={{ "--period-count": periods.length } as CSSProperties}>
-                <div className={styles.bars} role="group" aria-label="Select a period to see its giving breakdown">
+                <div className={styles.bars} role="group" aria-label={t("Select a period to see its giving breakdown")}>
                   {periods.map(({ key, label, amount }) => (
                     <button type="button" key={key} aria-label={`${label}, ${peso(amount)}`} title={`${label}: ${peso(amount)}`} aria-pressed={key === active.key} onClick={() => select(key)}>
                       <span style={{ height: `${amount / max * 100}%` }} data-empty={amount === 0} />
@@ -240,7 +246,7 @@ function GivingFigures({ days, today, interval, selected, select, changeInterval
                 </div>
               </div>
             </div>
-          ) : <p className={styles.empty}>No verified giving in the displayed periods.</p>}
+          ) : <p className={styles.empty}>{t("No verified giving in the displayed periods.")}</p>}
         </section>
         {pledges ? <PledgeProgress pledges={pledges} today={today} openGiving={openGiving} /> : <CategoryBreakdown days={activeDays} period={active.label} />}
       </div>

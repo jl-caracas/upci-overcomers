@@ -6,6 +6,7 @@ const shapes = {
   reservations: "M3 21h18M5 21V10l7-6 7 6v11m-10 0v-7h6v7",
   finance: "M4 19V5m0 14h16M8 15v-3m5 3V8m5 7V5",
   members: "M12 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6Zm-6 8v-1a6 6 0 0 1 12 0v1H6ZM5 7a2 2 0 0 0 0 4M2 17a4 4 0 0 1 3-4m14-6a2 2 0 0 1 0 4m3 6a4 4 0 0 0-3-4",
+  profile: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 20a8 5 0 0 1 16 0H4Z",
   site: "M3 5h18v14H3zM3 9h18m-15-2h.01m3 0h.01m1 6-2 2 2 2m4-4 2 2-2 2",
   security: "M12 3c2 2 5 3 8 3v5c0 4-3 7-8 10-5-3-8-6-8-10V6c3 0 6-1 8-3Zm-3 9 2 2 4-4",
   signOut: "M11 20H4V4h7m4 4 4 4-4 4m4-4H9",
