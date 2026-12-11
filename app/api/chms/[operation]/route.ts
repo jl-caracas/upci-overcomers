@@ -50,6 +50,15 @@ function authServiceError(
   return new RequestError(fallback);
 }
 
+async function readForm(request: NextRequest) {
+  try {
+    return await request.formData();
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    throw new RequestError("Submit a valid form.");
+  }
+}
+
 // GET requests read information. Startup settings and public website text are available before sign-in.
 export async function GET(request: NextRequest, context: Context) {
   const { operation } = await context.params;
@@ -148,7 +157,7 @@ export async function POST(request: NextRequest, context: Context) {
     if (operation === "demo-login") {
       if (!demoMode) throw new RequestError("Section not found.", 404);
       const jar = await cookies();
-      const input = await request.formData();
+      const input = await readForm(request);
       const email = String(input.get("email") || "").trim().toLowerCase();
       const password = String(input.get("password") || "");
       if (password !== demoPassword || !demoAccounts.some((account) => account.email === email))
@@ -179,7 +188,7 @@ export async function POST(request: NextRequest, context: Context) {
       }
       if (operation === "unlock") return json({ ok: true });
     }
-    const input = await request.formData();
+    const input = await readForm(request);
     // This demo signs in to Supabase and confirms the account and role match the server configuration.
     if (operation === "defense-login") {
       const account = defenseAccounts(request.nextUrl).find(

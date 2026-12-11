@@ -3,6 +3,21 @@ import axe from "axe-core";
 
 test.use({ serviceWorkers: "block" });
 
+test("portal shows a readable message when sign-in returns a non-JSON error", async ({ page }) => {
+  await page.route("**/api/chms/login-options", (route) => route.fulfill({ json: { demoMode: false } }));
+  await page.route("**/api/chms/status", (route) => route.fulfill({ status: 401, json: { error: "Sign in to continue." } }));
+  await page.route("**/api/chms/password-sign-in", (route) => route.fulfill({
+    status: 503,
+    contentType: "text/html",
+    body: "<h1>Service unavailable</h1>",
+  }));
+  await page.goto("/portal");
+  await page.getByLabel("Email address").fill("member@overcomers.example");
+  await page.getByLabel("Password", { exact: true }).fill("fictional-password");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText("The request could not be completed.");
+});
+
 test.beforeEach(async ({ page }) => {
   // Check the iframe URL while keeping third-party page requests out of the test.
   await page.route("https://www.facebook.com/**", (route) => route.abort());

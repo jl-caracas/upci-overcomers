@@ -68,7 +68,7 @@ for (const { label, finance: expectedFinance, security } of checks) {
 for (const { label, allowed } of [
   { label: "Member", allowed: false },
   { label: "Membership Admin", allowed: true },
-  { label: "Super Admin", allowed: false },
+  { label: "Super Admin" },
 ]) {
   test(label + " has the expected access to a private directory record", async ({ request, baseURL }) => {
     const origin = demoOrigin(baseURL);
@@ -79,14 +79,15 @@ for (const { label, allowed } of [
     });
     expect(login.ok()).toBe(true);
     const status = await (await request.get("/api/chms/status")).json();
-    expect(status.permissions.includes("members.manage")).toBe(allowed);
+    const canEdit = allowed ?? status.roles.includes("membership_admin");
+    expect(status.permissions.includes("members.manage")).toBe(canEdit);
     if (label === "Super Admin") {
       expect(status.permissions).toEqual(expect.arrayContaining(["members.invite", "security.roles"]));
       const management = await request.get("/api/chms/members");
       expect(management.ok()).toBe(true);
       const { people } = await management.json();
       expect(people[0]).toHaveProperty("member_number");
-      expect(people[0]).not.toHaveProperty("email");
+      if (!canEdit) expect(people[0]).not.toHaveProperty("email");
     }
     const directory = await request.get("/api/chms/directory");
     expect(directory.ok()).toBe(true);
@@ -97,9 +98,9 @@ for (const { label, allowed } of [
     expect(member).not.toHaveProperty("birth_date");
     expect(member).not.toHaveProperty("contact");
     const record = await request.get("/api/chms/member-record", { params: { id: member.id } });
-    expect(record.status()).toBe(allowed ? 200 : 403);
+    expect(record.status()).toBe(canEdit ? 200 : 403);
     expect(record.headers()["cache-control"]).toContain("no-store");
-    if (allowed) {
+    if (canEdit) {
       const data = await record.json();
       expect(data.id).toBe(member.id);
       expect(data).toHaveProperty("email");

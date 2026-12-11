@@ -16,13 +16,20 @@ export async function api<T>(
     cache: "no-store",
     signal,
   });
-  const data = await response.json();
+  const fallbackMessage = "The request could not be completed.";
+  const responseBody = await response.text();
+  let data;
+  try {
+    data = JSON.parse(responseBody);
+  } catch {
+    if (response.ok) throw new ApiError(fallbackMessage, 502);
+  }
   if (!response.ok) {
-    if (data.code === "permission_denied") window.dispatchEvent(new Event(portalPermissionsChanged));
+    if (data?.code === "permission_denied") window.dispatchEvent(new Event(portalPermissionsChanged));
     throw new ApiError(
-      data.error || "The request could not be completed.",
+      data?.error || fallbackMessage,
       response.status,
-      data.code,
+      data?.code,
     );
   }
   return data as T;

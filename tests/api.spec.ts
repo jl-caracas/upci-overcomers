@@ -36,4 +36,13 @@ test("production disables the demo chooser and validates malformed input", async
   });
   expect(malformed.status()).toBe(400);
   expect(await malformed.json()).toMatchObject({ error: "Enter your email address." });
+  const invalidForm = await request.post("/api/chms/password-sign-in", {
+    headers: {
+      Origin: new URL(baseURL!).origin,
+      "Content-Type": "multipart/form-data; boundary=missing",
+    },
+    data: "Incomplete form",
+  });
+  expect(invalidForm.status()).toBe(400);
+  expect(await invalidForm.json()).toEqual({ error: "Submit a valid form." });
 });
